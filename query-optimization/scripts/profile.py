@@ -112,16 +112,16 @@ def profile_summary(profile: dict) -> list[dict]:
     operators = []
 
     def visit(node: dict) -> None:
-        if "operator_name" in node:
+        if "name" in node:
             operators.append(
                 {
                     key: node.get(key)
                     for key in (
-                        "operator_name",
-                        "operator_type",
-                        "operator_timing",
-                        "operator_cardinality",
-                        "operator_rows_scanned",
+                        "name",
+                        "type",
+                        "timing",
+                        "intermediate_rows",
+                        "rows_scanned",
                         "extra_info",
                     )
                 }
@@ -129,13 +129,14 @@ def profile_summary(profile: dict) -> list[dict]:
         for child in node.get("children", []):
             visit(child)
 
-    visit(profile)
+    for root in profile.get("operator", []):
+        visit(root)
     if not operators:
         raise ValueError(
             "profile has no operator nodes; capture a usable analyzed plan"
         )
     return sorted(
-        operators, key=lambda node: node.get("operator_timing") or 0, reverse=True
+        operators, key=lambda node: node.get("timing") or 0, reverse=True
     )
 
 
