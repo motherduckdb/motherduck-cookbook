@@ -3,7 +3,8 @@ title: Monitor MotherDuck in Datadog
 id: motherduck-datadog
 description: >-
   A scheduled Flight that exports MotherDuck query history, running queries,
-  active users, storage, access tokens, Flight runs, Dive usage and Guides as
+  active users, Duckling usage, MotherDuck agent usage (AI units), write
+  activity, storage, access tokens, Flight runs, Dive usage and Guides as
   Datadog custom metrics,
   plus an importable Datadog dashboard and a set of monitors. Use when an SRE,
   DevOps or data team wants to observe and alert on a MotherDuck organization
@@ -14,8 +15,9 @@ features: [flights]
 tags: [alerting, datadog, python]
 prompt: >-
   I want to monitor my MotherDuck organization from Datadog: query throughput,
-  latency, errors, spills, running queries, active users, storage, tokens,
-  Flight runs, Dive usage and Guides on a dashboard with alerts. Help me adapt
+  latency, errors, spills, running queries, active users, Duckling-hours,
+  agent AI units, bytes written, storage, tokens, Flight runs, Dive usage and
+  Guides on a dashboard with alerts. Help me adapt
   the "Monitor MotherDuck in Datadog" recipe to my own data and use case, using
   it as a guide: https://motherduck.com/docs/cookbook/motherduck-datadog
 published_date: 2026-10-01
@@ -25,9 +27,10 @@ published_date: 2026-10-01
 
 A single-file Flight that runs every five minutes, reads MotherDuck's own
 metadata views (`md_information_schema.query_history`, `recent_queries`,
-`storage_info`, `md_access_tokens()`, `MD_LIST_FLIGHTS()`, ...), turns them
-into Datadog custom metrics, and posts them to the Datadog metrics API. Next to
-it sit an importable Datadog dashboard and nine ready-made monitors.
+`compute_usage`, `agent_usage`, `database_snapshots`, `storage_info`,
+`md_access_tokens()`, `MD_LIST_FLIGHTS()`, ...), turns them into Datadog custom
+metrics, and posts them to the Datadog metrics API. Next to it sit an
+importable Datadog dashboard and eleven ready-made monitors.
 
 It demonstrates the MotherDuck pattern of **using a Flight as a metrics
 exporter**: no agent, no host, no Datadog integration to install. The Flight
@@ -38,11 +41,7 @@ external credential is a Datadog API key stored as a Flights secret.
 
 ## How it works
 
-```
-MotherDuck metadata views ──► flight.py (every 5 min) ──► POST api.datadoghq.com/api/v2/series
-                                   │
-                                   └── datadog_exporter.main.state  (last exported window)
-```
+![Architecture: a Flight reads the md_information_schema views every five minutes, keeps its watermark in a one-row state table, and posts motherduck.* custom metrics to the Datadog metrics API, where the dashboard and eleven monitors read them](assets/architecture.png)
 
 Each run of [`flight.py`](flight.py):
 
@@ -61,14 +60,26 @@ Each run of [`flight.py`](flight.py):
    `md-dives/v1(<dive_id>)` in `user_agent`, queries, viewers and errors per
    Dive for the busiest `TOP_DIVES` Dives. The five slowest queries of the
    window are printed to the run log for triage.
-3. **Snapshots point-in-time gauges**: running queries and the age of the
+   The same window drives two more per-minute sources: **MotherDuck agent
+   runs and AI units** from `agent_usage` (by surface, and for the busiest
+   `TOP_USERS` users), and **write activity** from `database_snapshots`
+   (snapshots, bytes written and bytes deleted, org-wide and for the
+   `STORAGE_TOP_DATABASES` databases that wrote the most).
+3. **Reads Duckling usage** from `compute_usage`, which has one row per user,
+   Duckling and complete hour and publishes each hour one to two hours late.
+   Each run reports the latest hour the view has, stamped with the run time:
+   uptime hours, billable Duckling-hours (uptime x size multiplier), Ducklings,
+   users and queries by Duckling size and read scaling, plus trailing 24-hour
+   totals per size and for the busiest users.
+4. **Snapshots point-in-time gauges**: running queries and the age of the
    oldest one (`recent_queries`), org storage totals and the largest databases
    (`storage_info`, admin only), databases, access tokens and tokens expiring
    within 7 days, Flights (and the runs that finished in the window for the
    Flights in `FLIGHT_RUN_SCOPE`), Dives by status with owners and 7-day
-   create/update counts, Guides by access and topic, roles, and active users
-   over 24 h, 7 d and 30 d.
-4. **Posts to Datadog** in gzip-compressed batches of 500 series with retries
+   create/update counts, Guides by access and topic, roles, active users
+   over 24 h, 7 d and 30 d, and agent AI units and users over 24 h, 7 d and
+   30 d.
+5. **Posts to Datadog** in gzip-compressed batches of 500 series with retries
    on 429/5xx, then advances the watermark. A failed post leaves the watermark
    untouched, so the next run retries the same window.
 
@@ -97,11 +108,25 @@ All names are prefixed with `METRIC_PREFIX` (default `motherduck`).
 | `queries.spilled.count` / `spilled.bytes` | count | `query_type`, `instance_type` | Queries that spilled to disk and how much |
 | `queries.bytes_uploaded` / `bytes_downloaded` | count | `query_type`, `instance_type` | Bytes moved between client and MotherDuck |
 | `queries.by_user.count` / `errors` / `latency.max_ms` / `spilled.bytes` | count, gauge | `user_name` | Per-user activity for the busiest `TOP_USERS` users of the window |
-| `queries.by_client.count` | count | `client`, `status` | Queries per minute by the client that issued them (`ui`, `dive`, `flight`, `mcp`, `dbt`, `dlt`, `airflow`, `pg_endpoint`, `node`, `python`, `go`, `jdbc`, `other`), derived from `user_agent` |
+| `queries.by_client.count` | count | `client`, `status` | Queries per minute by the client that issued them (`ui`, `dive`, `flight`, `agent`, `mcp`, `dbt`, `dlt`, `airflow`, `pg_endpoint`, `node`, `python`, `go`, `jdbc`, `other`), derived from `user_agent` |
 | `queries.running` / `running.users` / `running.oldest_age_sec` | gauge | | Queries in flight right now, distinct users, age of the oldest |
 | `queries.running_by_type` | gauge | `query_type`, `instance_type` | Running queries broken down |
 | `users.active` / `users.active_24h` / `active_7d` / `active_30d` | gauge | | Distinct users who ran a query in the window, last day, week and month (MotherDuck has no API that lists members, so this is the user count) |
 | `ducklings.active` / `ducklings.active_by_type` | gauge | (`instance_type`) | Distinct ducklings that served queries in the window |
+| `compute.duckling_hours` | gauge | `duckling_size`, `read_scaling` | Billable Duckling-hours (uptime x size multiplier) in the latest hour `compute_usage` has reported; Standard, Jumbo, Mega and Giga only |
+| `compute.uptime_hours` | gauge | `duckling_size`, `read_scaling` | Duckling uptime in that hour, Pulse included |
+| `compute.ducklings` / `compute.users` / `compute.queries` | gauge | `duckling_size`, `read_scaling` | Ducklings that ran, their users and the queries they served in that hour |
+| `compute.duckling_hours_24h` / `uptime_hours_24h` | gauge | `duckling_size` | The same over the last 24 reported hours |
+| `compute.by_user.duckling_hours_24h` / `uptime_hours_24h` | gauge | `user_name`, `duckling_size` | Last 24 reported hours for the `TOP_USERS` users with the most weighted uptime |
+| `compute.report_lag_sec` | gauge | | How long ago the latest reported hour ended (one to two hours normally) |
+| `agent.runs` / `agent.ai_units` | count | `surface` | MotherDuck agent runs (one chat turn each) and the AI units they used, per minute by `end_time` |
+| `agent.run_duration.max_sec` | gauge | `surface` | Slowest agent run per minute |
+| `agent.by_user.runs` / `agent.by_user.ai_units` | count | `user_name` | The same for the `TOP_USERS` users with the most AI units in the window |
+| `agent.ai_units_24h` / `ai_units_7d` / `runs_24h` / `sessions_24h` | gauge | | Trailing agent totals; they also catch runs whose row landed after their minute was exported |
+| `agent.users_24h` / `users_7d` / `users_30d` | gauge | | Distinct users of the agent |
+| `snapshots.count` / `bytes_written` / `bytes_deleted` | count | | Snapshots written (one per committed write) and the bytes they added and removed, per minute |
+| `snapshots.by_database.count` / `bytes_written` / `bytes_deleted` | count | `database_name` | The same for the `STORAGE_TOP_DATABASES` databases that wrote the most bytes in the window |
+| `snapshots.databases_written` / `snapshots.named` | gauge | | Databases written in the window, and named snapshots that exist |
 | `storage.bytes` | gauge | `database_name`, `owner`, `kind`, `transient` | Storage of the `STORAGE_TOP_DATABASES` largest databases; `kind` is `active`, `historical`, `retained_for_clone` or `failsafe` |
 | `storage.total_bytes` | gauge | `kind` (incl. `all`) | Org-wide storage by kind |
 | `storage.databases` / `storage.owners` | gauge | | Databases with storage and distinct owners |
@@ -126,14 +151,16 @@ All names are prefixed with `METRIC_PREFIX` (default `motherduck`).
 ### Dashboard and monitors
 
 - [`datadog/dashboard.json`](datadog/dashboard.json) is a Datadog dashboard
-  (ordered layout, `md_org` template variable) with nine groups: Overview,
-  Query throughput and latency, Errors, Users and compute, Dives, Guides and
-  users, Storage, Flights, Inventory, Exporter health.
-- [`datadog/monitors.json`](datadog/monitors.json) holds nine metric monitors:
+  (ordered layout, `md_org` template variable) with twelve groups: Overview,
+  Query throughput and latency, Errors, Users and compute, Duckling usage,
+  Dives, Guides and users, Storage, Write activity, MotherDuck agent, Flights,
+  Inventory, Exporter health.
+- [`datadog/monitors.json`](datadog/monitors.json) holds eleven metric monitors:
   error rate above 5 %, p95 latency above 30 s, a query running longer than
   30 min, heavy spill to disk, a failed Flight run, an access token expiring
-  within 7 days, active storage growing more than 25 % in a day, the exporter
-  not reporting, and a collector failing.
+  within 7 days, active storage growing more than 25 % in a day, Duckling-hours
+  up more than 50 % on the week, agent AI units over a daily budget (100 by
+  default), the exporter not reporting, and a collector failing.
 - [`datadog/setup_datadog.py`](datadog/setup_datadog.py) creates both through
   the Datadog API and updates them in place on re-runs (matched by title and
   name). You can also paste `dashboard.json` into **Dashboards > New Dashboard
@@ -146,15 +173,25 @@ All names are prefixed with `METRIC_PREFIX` (default `motherduck`).
   both the API host and the dashboard URL.
 - Does the user who owns the Flight hold the RBAC preset **Admin** role? Only
   admins can read `storage_info`; without it the Storage group stays empty and
-  the `storage_info` collector reports as failed. `query_history` is
-  org-wide for every user.
+  the `storage_info` collector reports as failed. `query_history`,
+  `compute_usage` and `agent_usage` are org-wide and need the permission to
+  view query history (the **Admin** and **Builder** presets have it,
+  **Explorer** does not). `database_snapshots` covers the databases the user
+  can see.
 - How many databases and users does the organization have? Each database in
-  `STORAGE_TOP_DATABASES` adds four `storage.bytes` series and each user in
-  `TOP_USERS` adds four series, which is what Datadog bills custom metrics on.
+  `STORAGE_TOP_DATABASES` adds four `storage.bytes` series (and up to three
+  `snapshots.by_database.*` series), and each user in `TOP_USERS` adds four
+  query series, two agent series and two compute series per Duckling size they
+  used, which is what Datadog bills custom metrics on.
   Keep both small; totals are always emitted regardless.
 - Which tags should every series carry (`env`, `team`, ...), via `DD_TAGS`?
 - Who should the monitors notify? The `@slack-data-platform` handle in
   `monitors.json` is a placeholder.
+- What daily AI-unit budget should the agent alert use? The default of 100 is
+  a placeholder.
+- How many databases does the organization have? `database_snapshots` is read
+  in full every run; above roughly 10,000 databases consider
+  `SNAPSHOT_METRICS=false` (see Caveats).
 - Which Flights should have their runs tracked: only the exporter owner's
   (`FLIGHT_RUN_SCOPE=own`), every scheduled Flight in the org (`scheduled`, needs
   an admin), or none? Each tracked Flight costs one call per run.
@@ -165,6 +202,24 @@ All names are prefixed with `METRIC_PREFIX` (default `motherduck`).
   history, so a schedule gap longer than an hour loses data. Run it every 5
   minutes and alert on `exporter.heartbeat` (the "Exporter is not reporting"
   monitor does this).
+- **Duckling usage trails by one to two hours.** `compute_usage` only holds
+  complete hours and publishes each one 1-2 hours after it ends, already past
+  Datadog's documented one-hour limit. The `compute.*` gauges therefore carry
+  the latest reported hour at each run's timestamp: they step once an hour,
+  read as "per hour", and should be averaged, not summed, over time.
+  `compute.report_lag_sec` shows the delay. It also grows while no Duckling
+  runs at all, because idle hours have no rows.
+- **Pulse is not in Duckling-hours.** Pulse Ducklings are billed per query, not
+  per uptime hour, so `compute.duckling_hours*` cover Standard, Jumbo, Mega
+  and Giga only; Pulse shows up in `compute.uptime_hours*`. Duckling-hours
+  approximate the bill; they are not an invoice.
+- **`database_snapshots` is read in full.** The view has no time index, so even
+  a five-minute filter scans every snapshot. In an organization with ~20,000
+  databases it takes about a minute per run in a Flight, most of the run's
+  time. Set `SNAPSHOT_METRICS=false` to skip it.
+- **Pin a recent duckdb.** `compute_usage`, `agent_usage` and
+  `database_snapshots` need duckdb 1.5.6 or later on the client; with 1.5.5
+  those collectors fail with `Table ... does not exist`. The recipe pins 2.0.1.
 - **`storage_info` needs the RBAC preset `Admin` role.** Other users get
   `User not authorized`; the collector is skipped, not fatal. A newly granted
   role took a few minutes to apply to Flight runs in testing. `md_access_tokens()` and
@@ -237,6 +292,7 @@ is a `config` key, except the API key, which is a Flights secret.
 | `STORAGE_TOP_DATABASES` | `25` | Largest databases (by active bytes) that get per-database `storage.bytes` series; `0` disables. Totals are always sent |
 | `FLIGHT_RUN_SCOPE` | `own` | Which Flights get run metrics: `own`, `scheduled` (every scheduled Flight the token can see), `all`, or `none` |
 | `FLIGHT_RUNS_BUDGET_SEC` | `60` | Time budget for the Flight-runs collector (about 0.5 s per Flight); it stops and warns when spent |
+| `SNAPSHOT_METRICS` | `true` | Read `database_snapshots` for write activity; set `false` in very large organizations |
 | `DRY_RUN` | `false` | Print the series and skip the POST; smoke-test without a key |
 | `MOTHERDUCK_TOKEN` | (Flight-injected) | Attached automatically to a Flight; export it for local runs |
 | Schedule | `*/5 * * * *` | Set with `--schedule` on `deploy_flight.py` or `MD_UPDATE_FLIGHT` |
@@ -350,7 +406,9 @@ it to update in place; add `--no-monitors` to touch only the dashboard, or
   row to the state table. A read-write token is needed only for that table;
   the MotherDuck UI's Flights default token works.
 - **What leaves MotherDuck.** Metric values and tags, including user names,
-  database names and Flight names, are sent to Datadog. Query text never is;
+  database names, Flight names and agent usage per user, are sent to Datadog.
+  Agent prompts and answers never are; `agent_usage` holds only timings and
+  AI units. Query text never is;
   only the Flight log shows the slowest queries, and only to people who can
   read the Flight.
 - **Datadog keys.** The Flight needs only an API key (write metrics). The
@@ -363,11 +421,18 @@ it to update in place; add `--no-monitors` to touch only the dashboard, or
   the bottom; add a metric by writing a query and calling `series.add(...)`.
 - [`deploy_flight.py`](deploy_flight.py): register, update and run the Flight
   through `MD_CREATE_FLIGHT` / `MD_UPDATE_FLIGHT` / `MD_RUN_FLIGHT`.
-- [`datadog/`](datadog/): `dashboard.json`, `monitors.json`, `setup_datadog.py`.
-- [`tests/`](tests/): unit tests for series batching, tag cleaning and window
-  arithmetic (`uv run --with pytest --with-requirements requirements.txt -m pytest`).
+- [`datadog/`](datadog/): `dashboard.json`, `monitors.json`, `setup_datadog.py`, and the
+  dashboard screenshot.
+- [`assets/`](assets/): the architecture diagram (`architecture.svg` is the
+  editable source).
+- [`tests/`](tests/): unit tests for series batching, tag cleaning, window
+  arithmetic, and the usage collectors run against local stand-ins of the
+  views (`uv run --with pytest --with-requirements requirements.txt -m pytest`).
 - MotherDuck metadata views: [`query_history`](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/query_history/),
   [`recent_queries`](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/recent_queries/),
+  [`compute_usage`](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/compute_usage/),
+  [`agent_usage`](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/agent_usage/),
+  [`database_snapshots`](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/database_snapshots/),
   [`storage_info`](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/storage_info/).
 - Datadog: [Submit metrics API](https://docs.datadoghq.com/api/latest/metrics/#submit-metrics),
   [custom metrics billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/),
