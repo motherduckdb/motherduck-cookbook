@@ -56,12 +56,11 @@ def test_profile_preserves_real_operators_and_unmeasured_warmup(
     assert record["cleanup"] == "complete"
     assert record["validation"] == "not_run"
     profile = json.loads((output / "profile.json").read_text())
-    query_text = profile.get("query_name") or profile["query"]["sql"]
-    assert "CREATE TABLE" in query_text
-    assert "md_opt_phase:measure" in query_text
+    assert "CREATE TABLE" in profile["query"]["sql"]
+    assert "md_opt_phase:measure" in profile["query"]["sql"]
     operators = json.loads((output / "operators.json").read_text())["operators"]
-    assert any("SCAN" in row["operator_name"] for row in operators)
-    assert any("CREATE_TABLE" in row["operator_name"] for row in operators)
+    assert any("SCAN" in row["name"] for row in operators)
+    assert any("CREATE_TABLE" in row["name"] for row in operators)
 
 
 def test_default_benchmark_is_one_pair_and_does_not_accept_candidate(

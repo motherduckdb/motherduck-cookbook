@@ -108,35 +108,27 @@ def query_id(connection: duckdb.DuckDBPyConnection, remote: bool) -> str | None:
         return None
 
 
-# DuckDB 1.x names operator metrics operator_name, operator_timing, ... and nests
-# the plan under "children"; DuckDB 2.0 uses name, timing, intermediate_rows,
-# rows_scanned and puts the plan under "operator". Operators are reported with
-# the 1.x names whichever version produced the profile.
-OPERATOR_KEYS = {
-    "operator_name": ("operator_name", "name"),
-    "operator_type": ("operator_type", "type"),
-    "operator_timing": ("operator_timing", "timing"),
-    "operator_cardinality": ("operator_cardinality", "intermediate_rows"),
-    "operator_rows_scanned": ("operator_rows_scanned", "rows_scanned"),
-    "extra_info": ("extra_info",),
-}
-
-
 def profile_summary(profile: dict) -> list[dict]:
     operators = []
 
-    def pick(node: dict, names: tuple[str, ...]):
-        return next((node[name] for name in names if name in node), None)
-
     def visit(node: dict) -> None:
-        if "operator_name" in node or ("name" in node and "timing" in node):
+        if "name" in node:
             operators.append(
-                {key: pick(node, names) for key, names in OPERATOR_KEYS.items()}
+                {
+                    key: node.get(key)
+                    for key in (
+                        "name",
+                        "type",
+                        "timing",
+                        "intermediate_rows",
+                        "rows_scanned",
+                        "extra_info",
+                    )
+                }
             )
         for child in node.get("children", []):
             visit(child)
 
-    visit(profile)
     for root in profile.get("operator", []):
         visit(root)
     if not operators:
@@ -144,7 +136,7 @@ def profile_summary(profile: dict) -> list[dict]:
             "profile has no operator nodes; capture a usable analyzed plan"
         )
     return sorted(
-        operators, key=lambda node: node.get("operator_timing") or 0, reverse=True
+        operators, key=lambda node: node.get("timing") or 0, reverse=True
     )
 
 
