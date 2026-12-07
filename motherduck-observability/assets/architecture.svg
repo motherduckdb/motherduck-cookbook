@@ -83,8 +83,10 @@
 <text x="78" y="440" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Read 3 minutes behind live, because</text>
 <text x="78" y="460" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">query_history lags by a minute or two.</text>
 <text x="78" y="480" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">query_history, recent_queries</text>
-<text x="78" y="498" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">storage_info, access tokens</text>
-<text x="78" y="516" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">flights + runs, dives, guides</text>
+<text x="78" y="498" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">compute_usage, agent_usage</text>
+<text x="78" y="516" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">storage_info + history, snapshots</text>
+<text x="78" y="534" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">tokens, roles, shares</text>
+<text x="78" y="552" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">flights + runs, dives, guides</text>
 <rect x="452" y="298" width="320" height="290" rx="14" fill="#383838"/>
 <rect x="460" y="290" width="320" height="290" rx="14" fill="#FFFFFF" stroke="#383838" stroke-width="2"/>
 <rect x="478" y="308" width="197" height="24" rx="999" fill="#6FC2FF" stroke="#383838" stroke-width="2"/>
@@ -143,7 +145,9 @@
 <text x="478" y="440" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">server-side with INSERT … SELECT.</text>
 <text x="478" y="460" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Watermark in the state table,</text>
 <text x="478" y="480" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">idempotent re-runs, retention.</text>
-<text x="478" y="500" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Backfills BACKFILL_HOURS on first run.</text>
+<text x="478" y="500" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Hourly usage; table lineage parsed</text>
+<text x="478" y="520" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">from query text; catalogs hourly.</text>
+<text x="478" y="540" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Backfills BACKFILL_HOURS on first run.</text>
 <rect x="852" y="198" width="300" height="390" rx="14" fill="#383838"/>
 <rect x="860" y="190" width="300" height="390" rx="14" fill="#FFDE00" stroke="#383838" stroke-width="2"/>
 <rect x="878" y="208" width="97" height="24" rx="999" fill="#FFDE00" stroke="#383838" stroke-width="2"/>
@@ -160,15 +164,15 @@
 
 </g>
 <text x="878" y="294" font-family="'Aeonik Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="19" font-weight="700" fill="#383838" text-anchor="start" letter-spacing="0.5">MD_OBSERVABILITY</text>
-<text x="878" y="320" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Typed tables, one per collector:</text>
-<text x="878" y="346" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">query_minutes, query_latency_minutes</text>
-<text x="878" y="364" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">query_detail_minutes, slow_queries</text>
-<text x="878" y="382" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">running_queries, activity_snapshots</text>
-<text x="878" y="400" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">storage_snapshots, storage_totals</text>
-<text x="878" y="418" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">flight_runs, dive_minutes, inventory</text>
+<text x="878" y="320" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">41 typed tables, among them:</text>
+<text x="878" y="346" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">query_minutes, query_detail_minutes</text>
+<text x="878" y="364" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">slow_queries, query_shapes</text>
+<text x="878" y="382" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">lineage_edges, flight_query_runs</text>
+<text x="878" y="400" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">compute_hours, agent_hours, pricing</text>
+<text x="878" y="418" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">running_queries, storage_daily</text>
 <text x="878" y="436" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">exporter_runs, collector_runs, state</text>
-<text x="878" y="454" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">alert_state, alert_events</text>
-<text x="878" y="490" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Kept RETENTION_DAYS (default 30).</text>
+<text x="878" y="454" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">alert_rules, alert_events</text>
+<text x="878" y="490" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Kept RETENTION_DAYS (default 90).</text>
 <rect x="878" y="510" width="263" height="24" rx="999" fill="#16AA98" stroke="#383838" stroke-width="2"/>
 <text x="1009.5" y="526" font-family="'Aeonik Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#383838" text-anchor="middle" letter-spacing="0.8">SHARE: MD_OBSERVABILITY_SHARE</text>
 <text x="878" y="560" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">READ granted to the explorer role.</text>
@@ -293,15 +297,17 @@
 
 </g>
 <text x="1278" y="294" font-family="'Aeonik Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="19" font-weight="700" fill="#383838" text-anchor="start" letter-spacing="0.5">OBSERVABILITY DIVE</text>
-<text x="1278" y="320" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Eleven tabs mirroring the Datadog</text>
-<text x="1278" y="340" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">dashboard: queries, errors, users,</text>
-<text x="1278" y="360" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">storage, Flights, Dives, alerts.</text>
+<text x="1278" y="320" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Fourteen tabs: queries, errors,</text>
+<text x="1278" y="340" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">users, compute and agent cost,</text>
+<text x="1278" y="360" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">lineage, storage, Flights, alerts.</text>
 <text x="1278" y="380" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">filters: time, user, client,</text>
 <text x="1278" y="398" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">instance, type, status, error,</text>
 <text x="1278" y="416" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">version, search, query id</text>
 <text x="1278" y="434" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="12" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">URL state: #state=&lt;base64url JSON&gt;</text>
+<text x="1278" y="462" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">KPIs and alerts open the matching</text>
+<text x="1278" y="482" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Query log. Light and dark themes.</text>
 <rect x="1278" y="540" width="247" height="24" rx="999" fill="#16AA98" stroke="#383838" stroke-width="2"/>
-<text x="1401.5" y="556" font-family="'Aeonik Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#383838" text-anchor="middle" letter-spacing="0.8">READ BY EVERYONE IN THE ORG</text>
+<text x="1401.5" y="556" font-family="'Aeonik Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#383838" text-anchor="middle" letter-spacing="0.8">READ THROUGH THE SHARE</text>
 <path d="M 380 435 L 452 435" fill="none" stroke="#383838" stroke-width="2.5" marker-end="url(#arrow)"/>
 <rect x="386.4" y="414.0" width="59.2" height="20" rx="2" fill="#F4EFEA" stroke="#383838" stroke-width="1.5"/>
 <text x="416.0" y="428.0" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="middle" letter-spacing="0">SELECT</text>
@@ -310,7 +316,7 @@
 <text x="816.0" y="393.0" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="middle" letter-spacing="0">INSERT</text>
 <path d="M 1010 586 L 1010 652" fill="none" stroke="#383838" stroke-width="2.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <text x="1024" y="612" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">SELECT the metrics</text>
-<text x="1024" y="630" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">INSERT alert_state, alert_events</text>
+<text x="1024" y="630" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">WRITE alert_state, events, rules</text>
 <path d="M 1160 760 L 1252 760" fill="none" stroke="#383838" stroke-width="2.5" marker-end="url(#arrow)"/>
 <rect x="1183.6" y="739.0" width="44.8" height="20" rx="2" fill="#F4EFEA" stroke="#383838" stroke-width="1.5"/>
 <text x="1206.0" y="753.0" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="middle" letter-spacing="0">POST</text>
@@ -321,7 +327,7 @@
 <text x="1488" y="612" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="end" letter-spacing="0">deep links per alert and</text>
 <text x="1488" y="630" font-family="'JetBrains Mono', 'Cousine', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="400" fill="#383838" text-anchor="end" letter-spacing="0">per query (tab, window, id)</text>
 <line x1="60" y1="905" x2="1540" y2="905" stroke="#D6CDBE" stroke-width="2"/>
-<text x="60" y="934" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Deploy with setup_service_account.py, deploy_flight.py and deploy_dive.py. Settings live in Flight config and the slack secret; no credentials in source.</text>
+<text x="60" y="934" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="400" fill="#383838" text-anchor="start" letter-spacing="0">Deploy with setup_service_account.py, deploy_flight.py and deploy_dive.py; pause and resume with pause_resume.py. Settings live in Flight config and the slack secret; no credentials in source.</text>
 <g fill="none" transform="translate(1490 912) scale(0.32)">
 <path d="M4.29998 86.3001C4.29998 86.3001 52 120.4 54.9 122.1C57.7 123.8 61.8 124.2 65.4 122.8C69 121.4 71.7 118.2 72.5 115C73.4 111.8 84.3 54.2001 84.3 54.2001C84.4 53.4001 84.7 51.1001 83.5 48.9001C81.8 45.9001 78 44.3001 74.6 45.3001C71.9 46.1001 70.5 48.1001 70.1 48.8001C69.5 49.9001 68.4 51.7001 66.4 53.3001C64.9 54.5001 63.4 55.2001 62.7 55.5001C56.6 58.0001 49.8 55.9001 45.9 50.9001C43.5 47.8001 39.2 46.6001 35.4 48.1001C31.6 49.6001 29.4 53.5001 29.7 57.4001C30.4 63.6001 26.9 69.8001 20.7 72.3001C17.4 73.6001 13.9 73.6001 10.8 72.6001C10.1 72.4001 7.59998 71.8001 5.09998 73.2001C1.99998 74.8001 0.399981 78.6001 1.19998 82.0001C1.79998 84.3001 3.59998 85.8001 4.29998 86.3001Z" fill="#FF9538"/>
 <path d="M83.7999 11.6002C83.7999 11.6002 100.8 67.8002 102 70.8002C103.2 73.9002 106.2 76.7002 109.9 77.8002C113.6 78.9002 117.7 78.0002 120.3 76.0002C122.9 74.0002 166.8 35.1002 166.8 35.1002C167.4 34.6002 169 32.9002 169.4 30.4002C169.9 27.0002 167.8 23.4002 164.6 22.1002C162 21.1002 159.6 21.8002 158.9 22.1002C157.8 22.6002 155.8 23.3002 153.3 23.4002C151.3 23.5002 149.8 23.1002 149 22.9002C142.7 21.1002 138.5 15.3002 138.5 9.00024C138.4 5.10024 135.8 1.50024 131.9 0.400236C127.9 -0.699764 123.8 1.00024 121.7 4.30024C118.4 9.70024 111.9 12.4002 105.5 10.6002C102.1 9.60024 99.2999 7.50024 97.4999 4.80024C96.9999 4.20024 95.3999 2.20024 92.5999 1.70024C89.1999 1.10024 85.4999 3.10024 84.0999 6.20024C82.9999 8.60024 83.5999 10.8002 83.7999 11.6002Z" fill="#FF9538"/>
