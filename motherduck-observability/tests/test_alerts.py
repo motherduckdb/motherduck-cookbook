@@ -208,3 +208,29 @@ def test_slack_text_and_line_formatting():
     assert alerts.format_line(d).startswith("CRITICAL p95_latency: 45,000 %")
     d_ok = {**d, "new_status": "ok", "kind": "resolved"}
     assert alerts.slack_text(d_ok).startswith(":large_green_circle: *Resolved:*")
+
+
+def test_every_rule_says_what_it_measures():
+    for c in alerts.CHECKS:
+        assert c.get("measures", "").endswith("."), c["name"]
+
+
+def test_rules_and_event_details_are_persisted(monkeypatch):
+    con = duckdb.connect()
+    monkeypatch.setattr(alerts, "TARGET_DATABASE", "memory")
+    alerts.ensure_tables(con)
+    alerts.ensure_tables(con)  # the ALTERs for later columns are idempotent
+    c = check(name="spill_to_disk")
+    c["dive"] = {"tab": "log", "filters": {"instance": "{group}"}}
+    monkeypatch.setattr(alerts, "CHECKS", [c])
+    alerts.write_rules(con, NOW)
+    assert con.execute('SELECT check_name, unit, dive FROM "memory"."main"."alert_rules"').fetchall() == [
+        ("spill_to_disk", "%", '{"tab": "log", "filters": {"instance": "{group}"}}')]
+    fired = alerts.decide([result(c, 7.0, "Jumbo")], {}, NOW)
+    fired[0]["details"] = [{"query_id": "q1", "duckling_id": "d", "user_name": "u", "detail": "34.8 GB spilled", "query_text": "SELECT 1"}]
+    alerts.write_state(con, fired, NOW, notified=True)
+    prev = {("spill_to_disk", "Jumbo"): {"status": "critical", "value": 7.0, "since": NOW, "last_notified_at": NOW}}
+    later = NOW + dt.timedelta(minutes=95)
+    alerts.write_state(con, alerts.decide([result(c, 1.0, "Jumbo")], prev, later), later, notified=True)
+    rows = con.execute('SELECT kind, details IS NOT NULL, episode_minutes FROM "memory"."main"."alert_events" ORDER BY evaluated_at').fetchall()
+    assert rows == [("escalated", True, None), ("resolved", False, 95.0)]

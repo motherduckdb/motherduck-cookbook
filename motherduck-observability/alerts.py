@@ -16,8 +16,9 @@ collector (`flight.py`). Each run:
    user, the offending value, the query text) each linked to that query in the
    observability Dive, plus a link to the Dive view for the rule. A recovery
    says how long the episode lasted, the value now, and the same examples;
-4. writes the new state to `alert_state` and one row per transition or
-   notification to `alert_events`, the ledger the Dive's Alerts tab reads.
+4. writes the new state to `alert_state`, one row per transition or
+   notification to `alert_events` (with its example queries), and the rule
+   definitions to `alert_rules`: what the Dive's Alerts tab reads.
 
 The rules mirror the nine monitors of the Datadog version of this recipe, as
 SQL over the typed tables instead of metric queries. Adapt them by editing the
@@ -72,10 +73,13 @@ DRY_RUN = os.environ.get("DRY_RUN", "false").lower() == "true"
 # `{warning}`/`{critical}` to the thresholds.
 # `dive` (optional) is the useDiveState bag the "open in the Dive" link opens
 # with: the tab, and filters such as {"instance": "{group}"}.
+# `measures` (optional) says in one sentence what the value is and over which window;
+# the Dive's Alerts tab shows it next to the thresholds (every run writes the rules to `alert_rules`).
 CHECKS: list[dict] = [
     {
         "name": "query_error_rate",
         "title": "Query error rate above threshold",
+        "measures": "Share of all queries in the organization that ended with an error over the last 15 minutes.",
         "sql": """
             SELECT 'all' AS group_key,
                    100.0 * sum(queries) FILTER (WHERE status = 'error') / nullif(sum(queries), 0) AS value
@@ -96,6 +100,7 @@ CHECKS: list[dict] = [
     {
         "name": "p95_latency",
         "title": "p95 query latency above threshold (15 min average)",
+        "measures": "The per-minute p95 latency of successful queries, averaged over the last 15 minutes.",
         "sql": """
             SELECT 'all' AS group_key, avg(p95_ms) AS value
             FROM {t}."query_latency_minutes" WHERE minute >= now() - INTERVAL 15 MINUTE""",
@@ -114,6 +119,7 @@ CHECKS: list[dict] = [
     {
         "name": "long_running_query",
         "title": "A query has been running for too long",
+        "measures": "How long the oldest query still running has been running, at the collector's latest snapshot (every 5 minutes).",
         "sql": """
             SELECT 'all' AS group_key, oldest_age_sec AS value
             FROM {t}."running_queries" ORDER BY captured_at DESC LIMIT 1""",
@@ -140,6 +146,7 @@ CHECKS: list[dict] = [
     {
         "name": "spill_to_disk",
         "title": "Heavy spill to disk (30 min, per instance type)",
+        "measures": "Gigabytes queries spilled to disk in the last 30 minutes, per Duckling instance type.",
         "sql": """
             SELECT instance_type AS group_key, sum(spilled_bytes) / 1e9 AS value
             FROM {t}."query_minutes" WHERE minute >= now() - INTERVAL 30 MINUTE
@@ -159,6 +166,7 @@ CHECKS: list[dict] = [
     {
         "name": "flight_run_failed",
         "title": "Flight run failed (last 30 min)",
+        "measures": "Failed runs per Flight in the last 30 minutes, for the Flights the collector tracks (its own, plus the ones with failing queries).",
         "sql": """
             SELECT flight_name AS group_key, count(*)::DOUBLE AS value
             FROM {t}."flight_runs" WHERE status = 'failed' AND ended_at >= now() - INTERVAL 30 MINUTE
@@ -170,6 +178,7 @@ CHECKS: list[dict] = [
     {
         "name": "token_expiring",
         "title": "Access token expires within 7 days",
+        "measures": "Access tokens that expire within 7 days, from the latest inventory snapshot.",
         "sql": """
             SELECT label AS group_key, count::DOUBLE AS value
             FROM {t}."inventory_counts"
@@ -183,6 +192,7 @@ CHECKS: list[dict] = [
     {
         "name": "storage_growth",
         "title": "Active storage grew too fast in a day",
+        "measures": "Change of the organization's active storage over the last 24 hours, in percent.",
         "sql": """
             WITH latest AS (SELECT active_bytes FROM {t}."storage_totals" ORDER BY captured_at DESC LIMIT 1),
                  before AS (SELECT active_bytes FROM {t}."storage_totals"
@@ -197,6 +207,7 @@ CHECKS: list[dict] = [
     {
         "name": "collector_not_reporting",
         "title": "Collector Flight is not reporting",
+        "measures": "Minutes since the collector Flight last recorded a run.",
         "sql": """
             SELECT 'all' AS group_key,
                    coalesce(date_diff('minute', max(run_at), now()), 1e9) AS value
@@ -210,6 +221,7 @@ CHECKS: list[dict] = [
     {
         "name": "collector_failing",
         "title": "A collector has failed on every run for 15 minutes",
+        "measures": "Runs of one collector in the last 15 minutes, counted only when every one of them failed.",
         "sql": """
             SELECT collector AS group_key, count(*)::DOUBLE AS value
             FROM {t}."collector_runs" WHERE run_at >= now() - INTERVAL 15 MINUTE
@@ -266,6 +278,7 @@ def main() -> None:
             print(f"{len(to_notify)} alert(s) to notify but no SLACK_WEBHOOK_URL in the environment; "
                   "attach a Flights secret named `slack` with that param.", file=sys.stderr)
     write_state(con, decisions, now, notified=bool(webhook))
+    write_rules(con, now)
     con.close()
 
 
@@ -393,7 +406,8 @@ def validate_config() -> None:
 
 
 def ensure_tables(con: duckdb.DuckDBPyConnection) -> None:
-    con.execute(f'CREATE DATABASE IF NOT EXISTS "{TARGET_DATABASE}"')
+    if not con.execute("SELECT 1 FROM duckdb_databases() WHERE database_name = ?", [TARGET_DATABASE]).fetchone():
+        con.execute(f'CREATE DATABASE IF NOT EXISTS "{TARGET_DATABASE}"')
     con.execute(f'CREATE SCHEMA IF NOT EXISTS {prefix()}')
     con.execute(f"""
         CREATE TABLE IF NOT EXISTS {prefix()}."alert_state" (
@@ -405,6 +419,26 @@ def ensure_tables(con: duckdb.DuckDBPyConnection) -> None:
             evaluated_at TIMESTAMPTZ, check_name VARCHAR, title VARCHAR, group_key VARCHAR,
             old_status VARCHAR, new_status VARCHAR, kind VARCHAR, value DOUBLE, unit VARCHAR,
             warning DOUBLE, critical DOUBLE, notified BOOLEAN, message VARCHAR)""")
+    # Added later: the example queries as JSON, and how long a resolved episode lasted.
+    con.execute(f'ALTER TABLE {prefix()}."alert_events" ADD COLUMN IF NOT EXISTS details VARCHAR')
+    con.execute(f'ALTER TABLE {prefix()}."alert_events" ADD COLUMN IF NOT EXISTS episode_minutes DOUBLE')
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {prefix()}."alert_rules" (
+            position INTEGER, check_name VARCHAR, title VARCHAR, measures VARCHAR, op VARCHAR,
+            warning DOUBLE, critical DOUBLE, unit VARCHAR, renotify_minutes INTEGER, runbook VARCHAR,
+            dive VARCHAR, updated_at TIMESTAMPTZ)""")
+
+
+def write_rules(con: duckdb.DuckDBPyConnection, now: dt.datetime) -> None:
+    """Replace `alert_rules` with CHECKS, so the Dive can show what each rule measures and its thresholds."""
+    con.execute(f'DELETE FROM {prefix()}."alert_rules"')
+    insert_rows(con, "alert_rules",
+                ["position", "check_name", "title", "measures", "op", "warning", "critical", "unit",
+                 "renotify_minutes", "runbook", "dive", "updated_at"],
+                [(i, c["name"], c["title"], c.get("measures", ""), c["op"], c.get("warning"), c.get("critical"),
+                  c["unit"], int(c.get("renotify_minutes") or 0), c.get("runbook", ""),
+                  json.dumps(c["dive"]) if c.get("dive") else None, now)
+                 for i, c in enumerate(CHECKS)])
 
 
 def load_state(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, str], dict]:
@@ -426,15 +460,18 @@ def write_state(con: duckdb.DuckDBPyConnection, decisions: list[dict], now: dt.d
         if d["kind"] != "steady":
             c = d["check"]
             message = "\n".join([format_line(d)] + [detail_line(r) for r in d.get("details", [])])
+            details = json.dumps(d["details"]) if d.get("details") else None
+            episode = ((now - d["episode_start"]).total_seconds() / 60
+                       if d["kind"] == "resolved" and d.get("episode_start") else None)
             event_rows.append((now, c["name"], c["title"], d["group"], d["old_status"], d["new_status"], d["kind"],
                                d["value"], c["unit"], c.get("warning"), c.get("critical"),
-                               d["notify"] and notified, message))
+                               d["notify"] and notified, message, details, episode))
     insert_rows(con, "alert_state",
                 ["check_name", "group_key", "status", "value", "since", "last_notified_at", "updated_at"],
                 state_rows, replace=True)
     insert_rows(con, "alert_events",
                 ["evaluated_at", "check_name", "title", "group_key", "old_status", "new_status", "kind",
-                 "value", "unit", "warning", "critical", "notified", "message"], event_rows)
+                 "value", "unit", "warning", "critical", "notified", "message", "details", "episode_minutes"], event_rows)
 
 
 def insert_rows(con, table: str, columns: list[str], rows: list[tuple], replace: bool = False) -> None:

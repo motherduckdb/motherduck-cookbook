@@ -4,9 +4,10 @@
 Steps, all through the MotherDuck SQL surface:
 
 1. Find (or create) a share of the metrics database so every member of the
-   organization can open the Dive. A restricted share granted to the preset
-   `explorer` role is the organization-wide default; pass `--grant <role>` to
-   scope it to specific roles instead, or `--no-share` to point the Dive at the
+   organization can open the Dive. By default the restricted share is granted
+   to the preset `explorer` role, which covers members holding Explorer (or a
+   role that includes it) but not members whose only roles are custom roles
+   without it; pass `--grant <role>` to grant specific roles instead, or `--no-share` to point the Dive at the
    database directly (then only the owner can use it).
 2. Substitute the share URL into `dive/dive.tsx` (the `REQUIRED_DATABASES`
    placeholder) and create the Dive with MD_CREATE_DIVE, or update it in place
@@ -45,7 +46,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="metrics database the collector writes to (default: md_observability)")
     parser.add_argument("--share", default=None, help="share name (default: <database>_share)")
     parser.add_argument("--grant", action="append", default=[], metavar="ROLE",
-                        help="role to grant READ on the share (repeatable; default: explorer = whole organization)")
+                        help="role to grant READ on the share (repeatable; default: the explorer preset role)")
     parser.add_argument("--no-share", action="store_true", help="skip the share; the Dive reads the database directly")
     parser.add_argument("--title", default=None, help="Dive title (default: from dive/dive-manifest.json)")
     parser.add_argument("--status", choices=["draft", "ready", "endorsed", "archived"], default=None)
