@@ -80,3 +80,115 @@ def test_state_parts_validates_identifiers(monkeypatch):
         pass
     else:
         raise AssertionError("expected ValueError")
+
+
+# ---- New usage collectors, run against local stand-ins of the views --------
+
+import duckdb  # noqa: E402
+
+
+def usage_db():
+    con = duckdb.connect()
+    con.execute("SET TimeZone = 'UTC'")
+    con.execute("ATTACH ':memory:' AS md_information_schema")
+    con.execute("""
+        CREATE TABLE md_information_schema.compute_usage (
+            start_time TIMESTAMPTZ, end_time TIMESTAMPTZ, user_id UUID, user_name VARCHAR,
+            duckling_size VARCHAR, duckling_id VARCHAR, is_read_scaling BOOLEAN,
+            uptime_seconds DECIMAL(18,3), duckling_size_multiplier DOUBLE, queries BIGINT)""")
+    con.execute("""
+        CREATE TABLE md_information_schema.agent_usage (
+            start_time TIMESTAMPTZ, end_time TIMESTAMPTZ, user_id UUID, user_name VARCHAR,
+            surface VARCHAR, session_id UUID, run_seq BIGINT, ai_units DECIMAL(18,9))""")
+    con.execute("""
+        CREATE TABLE md_information_schema.database_snapshots (
+            database_name VARCHAR, database_id UUID, snapshot_id UUID, snapshot_name VARCHAR,
+            created_ts TIMESTAMP, active_bytes UBIGINT, bytes_written UBIGINT, bytes_deleted UBIGINT,
+            user_name VARCHAR, user_id UUID)""")
+    return con
+
+
+def points(series, metric):
+    """{tags tuple: [values]} for one metric."""
+    return {tuple(e["tags"]): [p["value"] for p in e["points"]]
+            for b in series.payload_batches() for e in b["series"] if e["metric"] == f"md.{metric}"}
+
+
+def test_compute_usage_reports_latest_hour_and_excludes_pulse_from_duckling_hours():
+    con = usage_db()
+    rows = [  # hour, user, size, duckling, uptime, multiplier
+        ("2026-12-07 07:00", "ann", "Jumbo", "ann.rw", 3600, 2),
+        ("2026-12-07 08:00", "ann", "Jumbo", "ann.rw", 1800, 2),
+        ("2026-12-07 08:00", "bob", "Pulse", "bob.rw", 3600, 0.25),
+        ("2026-12-07 08:00", "cy", "Standard", "cy.rs.0", 900, 1),
+    ]
+    for hour, user, size, duckling, uptime, mult in rows:
+        con.execute(
+            "INSERT INTO md_information_schema.compute_usage VALUES "
+            "(?::TIMESTAMPTZ, ?::TIMESTAMPTZ + INTERVAL 1 HOUR, NULL, ?, ?, ?, ?, ?, ?, 10)",
+            [hour, hour, user, size, duckling, ".rs." in duckling, uptime, mult])
+    s = flight.Series("md", [])
+    now = dt.datetime(2026, 12, 7, 10, 15, tzinfo=UTC)
+    flight.collect_compute_usage(con, s, now)
+    assert points(s, "compute.report_lag_sec") == {(): [75 * 60.0]}  # the 08:00-09:00 hour, 75 min old
+    hours = points(s, "compute.duckling_hours")
+    assert hours[("duckling_size:jumbo", "read_scaling:false")] == [1.0]
+    assert hours[("duckling_size:standard", "read_scaling:true")] == [0.25]
+    assert not any("duckling_size:pulse" in tags for tags in hours)
+    assert points(s, "compute.uptime_hours")[("duckling_size:pulse", "read_scaling:false")] == [1.0]
+    assert points(s, "compute.duckling_hours_24h")[("duckling_size:jumbo",)] == [3.0]
+    assert ("duckling_size:jumbo", "user_name:ann") in points(s, "compute.by_user.duckling_hours_24h")
+
+
+def test_compute_usage_without_rows_emits_nothing():
+    s = flight.Series("md", [])
+    flight.collect_compute_usage(usage_db(), s, dt.datetime(2026, 12, 7, 10, 0, tzinfo=UTC))
+    assert len(s) == 0
+
+
+def test_agent_usage_counts_runs_in_window_and_trailing_totals():
+    con = usage_db()
+    for end, user, units in [("2026-12-07 10:01:30", "ann", 0.5), ("2026-12-07 10:01:50", "bob", 0.25),
+                             ("2026-12-07 09:00:00", "ann", 1.0), ("2026-12-01 09:00:00", "cy", 2.0)]:
+        con.execute(
+            "INSERT INTO md_information_schema.agent_usage VALUES "
+            "(?::TIMESTAMPTZ - INTERVAL 20 SECOND, ?::TIMESTAMPTZ, NULL, ?, 'chat', uuid(), 1, ?)",
+            [end, end, user, units])
+    s = flight.Series("md", [])
+    start, end = dt.datetime(2026, 12, 7, 10, 0, tzinfo=UTC), dt.datetime(2026, 12, 7, 10, 5, tzinfo=UTC)
+    flight.collect_agent_usage(con, s, start, end)
+    assert points(s, "agent.runs") == {("surface:chat",): [2.0]}
+    assert points(s, "agent.ai_units") == {("surface:chat",): [0.75]}
+    assert points(s, "agent.ai_units_24h") == {(): [1.75]}
+    assert points(s, "agent.users_24h") == {(): [2.0]}
+    assert points(s, "agent.users_7d") == {(): [3.0]}
+    assert points(s, "agent.by_user.ai_units")[("user_name:ann",)] == [0.5]
+
+
+def test_snapshots_aggregate_window_and_cap_per_database(monkeypatch):
+    monkeypatch.setattr(flight, "STORAGE_TOP_DATABASES", 1)
+    con = usage_db()
+    for db, ts, written, name in [("big", "2026-12-07 10:01:10", 900, None), ("big", "2026-12-07 10:01:40", 100, None),
+                                  ("small", "2026-12-07 10:02:00", 5, None), ("old", "2026-12-07 08:00:00", 1, "v1")]:
+        con.execute(
+            "INSERT INTO md_information_schema.database_snapshots VALUES "
+            "(?, NULL, uuid(), ?, ?::TIMESTAMP, 0, ?, 1, 'ann', NULL)", [db, name, ts, written])
+    s = flight.Series("md", [])
+    start, end = dt.datetime(2026, 12, 7, 10, 0, tzinfo=UTC), dt.datetime(2026, 12, 7, 10, 5, tzinfo=UTC)
+    flight.collect_snapshots(con, s, start, end)
+    assert points(s, "snapshots.bytes_written") == {(): [1000.0, 5.0]}
+    assert points(s, "snapshots.count") == {(): [2.0, 1.0]}
+    assert points(s, "snapshots.databases_written") == {(): [2.0]}
+    assert points(s, "snapshots.named") == {(): [1.0]}
+    assert list(points(s, "snapshots.by_database.bytes_written")) == [("database_name:big",)]
+
+
+def test_client_sql_separates_agent_from_other_mcp_traffic():
+    agents = {
+        "duckdb/v2.0.1(linux_arm64) node-neo-api mcp-server-motherduck-remote/1.0.0(agent-harness)": "agent",
+        "duckdb/v2.0.1(linux_arm64) node-neo-api mcp-server-motherduck-remote/1.0.0(claude-user)": "mcp",
+        "duckdb/v1.5.6(linux_amd64) python/3.12 md-flights(x,run_id=y) agent-skills/3.3.0(h)": "flight",
+    }
+    con = duckdb.connect()
+    for ua, expected in agents.items():
+        assert con.execute(f"SELECT {flight.CLIENT_SQL} FROM (SELECT ? AS user_agent)", [ua]).fetchone()[0] == expected
