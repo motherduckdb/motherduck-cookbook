@@ -151,10 +151,10 @@ All names are prefixed with `METRIC_PREFIX` (default `motherduck`).
 ### Dashboard and monitors
 
 - [`datadog/dashboard.json`](datadog/dashboard.json) is a Datadog dashboard
-  (ordered layout, `md_org` template variable) with twelve groups: Overview,
-  Query throughput and latency, Errors, Users and compute, Duckling usage,
-  Dives, Guides and users, Storage, Write activity, MotherDuck agent, Flights,
-  Inventory, Exporter health.
+  (ordered layout, `md_org` template variable) with twelve groups: Overview;
+  Query throughput and latency; Errors; Users and compute; Duckling usage;
+  Dives, Guides and users; Storage; Write activity; MotherDuck agent; Flights;
+  Inventory; Exporter health.
 - [`datadog/monitors.json`](datadog/monitors.json) holds eleven metric monitors:
   error rate above 5 %, p95 latency above 30 s, a query running longer than
   30 min, heavy spill to disk, a failed Flight run, an access token expiring
@@ -171,13 +171,16 @@ All names are prefixed with `METRIC_PREFIX` (default `motherduck`).
 - Which Datadog site is the account on (`datadoghq.com`, `datadoghq.eu`,
   `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`)? It changes
   both the API host and the dashboard URL.
-- Does the user who owns the Flight hold the RBAC preset **Admin** role? Only
-  admins can read `storage_info`; without it the Storage group stays empty and
-  the `storage_info` collector reports as failed. `query_history`,
-  `compute_usage` and `agent_usage` are org-wide and need the permission to
-  view query history (the **Admin** and **Builder** presets have it,
-  **Explorer** does not). `database_snapshots` covers the databases the user
-  can see.
+- Does the user who owns the Flight hold the RBAC preset **Admin** role? Run
+  the Flight as an admin for an org-wide view. Only admins can read
+  `storage_info`; without it the Storage group stays empty and the
+  `storage_info` collector reports as failed. `query_history`, `compute_usage`
+  and `agent_usage` are org-wide and need the permission to view query history
+  (the **Admin** and **Builder** presets have it, **Explorer** does not).
+  `database_snapshots`, `md_access_tokens()` and `MD_LIST_FLIGHTS()` do not
+  fail for a non-admin: they silently return only that user's own databases,
+  tokens and Flights, so the snapshot, token and Flight metrics look complete
+  but cover one user.
 - How many databases and users does the organization have? Each database in
   `STORAGE_TOP_DATABASES` adds four `storage.bytes` series (and up to three
   `snapshots.by_database.*` series), and each user in `TOP_USERS` adds four
@@ -387,6 +390,32 @@ it to update in place; add `--no-monitors` to touch only the dashboard, or
   (`storage_info` will be 0 for a non-admin token).
 - The Flight's run log lists each metric with its point count and the five
   slowest queries of the window.
+
+## Common errors
+
+A failing collector logs `WARNING collector <name> failed: <message>` in the
+Flight's run log and sets `exporter.collector_ok` to 0 for that collector; the
+other collectors still ship. Search for the message text:
+
+- **`Query History is not available on your plan. Consider upgrading to the
+  Business Plan.`** (`query_history`, `compute_usage`, `agent_usage`): the
+  organization is not on the Business plan. The other collectors keep working.
+- **`Missing permission for query history. Ask an organization admin to grant
+  you access.`** (`query_history`, `compute_usage`, `agent_usage`): the Flight
+  token's user lacks the permission to view query history. Give it the
+  **Admin** or **Builder** preset.
+- **`Table ... does not exist`** (`compute_usage`, `agent_usage`,
+  `database_snapshots`): the duckdb client is older than 1.5.6. Keep the pin in
+  `requirements.txt`.
+- **`User not authorized`** (`storage_info`): the Flight owner is not an admin
+  (see Caveats).
+- **`The AI session cap was reached. An organization admin can raise the cap
+  under Settings > AI Features, or contact MotherDuck support.`** This one is not
+  an exporter failure: it shows up in `query_history.error_message` (and in
+  `queries.errors`) for users' queries that call the AI SQL functions
+  (`prompt()`, `embedding()`, `prompt_jev()`). That cap is separate from the
+  agent AI-unit budget that the `agent.ai_units_24h` monitor watches, which is
+  only an alert threshold in Datadog and blocks nothing.
 
 ## Security
 
