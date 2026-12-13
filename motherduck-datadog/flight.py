@@ -6,10 +6,12 @@ A single-file MotherDuck Flight. Each run:
    state table in MotherDuck);
 2. aggregates `md_information_schema.query_history` for that window into
    per-minute query counts, error counts, latency percentiles, spill/transfer
-   bytes, per-user activity and active ducklings;
-3. snapshots point-in-time gauges: running queries, storage per database,
-   access tokens, databases, Flights (and their recent runs), Dives, Guides,
-   roles;
+   bytes, per-user activity and active ducklings, plus agent runs and AI units
+   (`agent_usage`) and bytes written per database (`database_snapshots`);
+3. snapshots point-in-time gauges: running queries, Duckling uptime and
+   Duckling-hours for the latest reported hour (`compute_usage`), storage per
+   database, access tokens, databases, Flights (and their recent runs), Dives,
+   Guides, roles;
 4. posts everything to the Datadog metrics API (`POST /api/v2/series`).
 
 Every collector is isolated: if one fails (for example `storage_info` needs an
@@ -72,6 +74,10 @@ STORAGE_TOP_DATABASES = int(os.environ.get("STORAGE_TOP_DATABASES", "25"))
 # FLIGHT_RUNS_BUDGET_SEC per run.
 FLIGHT_RUN_SCOPE = os.environ.get("FLIGHT_RUN_SCOPE", "own").lower()
 FLIGHT_RUNS_BUDGET_SEC = int(os.environ.get("FLIGHT_RUNS_BUDGET_SEC", "60"))
+# Write activity (bytes written/deleted, snapshots per database) from
+# md_information_schema.database_snapshots. The view has no index on time: in
+# an org with ~20k databases one read took ~35 s. Set to false to skip it.
+SNAPSHOT_METRICS = os.environ.get("SNAPSHOT_METRICS", "true").lower() == "true"
 # Print the series instead of posting them. Lets you smoke-test without a key.
 DRY_RUN = os.environ.get("DRY_RUN", "false").lower() == "true"
 # ---------------------------------------------------------------------------
@@ -84,13 +90,15 @@ BATCH_SIZE = 500  # series per POST; keeps payloads well under the 500 KB cap
 IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Which client issued a query, derived from query_history.user_agent. MotherDuck
 # appends a tag per surface (md-dives/v1(<id>), md-flights(<id>,run_id=..),
-# mcp-server-motherduck-remote, motherduck-wasm for the UI) after the duckdb
+# mcp-server-motherduck-remote, which the MotherDuck agent marks with
+# "(agent-harness)", motherduck-wasm for the UI) after the duckdb
 # version; tools such as dbt, dlt and Airflow add their own. Runtime tags win
 # over tool tags, so a dbt build inside a Flight counts as "flight".
 CLIENT_SQL = """
     CASE
         WHEN user_agent LIKE '%md-flights(%' THEN 'flight'
         WHEN user_agent LIKE '%md-dives/%' THEN 'dive'
+        WHEN user_agent LIKE '%(agent-harness)%' THEN 'agent'
         WHEN user_agent LIKE '%mcp-server-motherduck%' THEN 'mcp'
         WHEN user_agent LIKE '%motherduck-wasm%' THEN 'ui'
         WHEN user_agent LIKE '% dbt/%' OR user_agent LIKE '%dbt-duckdb%' THEN 'dbt'
@@ -184,11 +192,16 @@ def main() -> None:
     # minute to error out, and the other collectors should not wait behind it.
     collectors = [
         ("query_history", lambda: collect_query_history(con, series, window_start, window_end)),
+        ("compute_usage", lambda: collect_compute_usage(con, series, window_end)),
+        ("agent_usage", lambda: collect_agent_usage(con, series, window_start, window_end)),
         ("storage_info", lambda: collect_storage(con, series, window_end)),
         ("inventory", lambda: collect_inventory(con, series, window_end)),
         ("flight_runs", lambda: collect_flight_runs(con, series, window_start, window_end)),
-        ("recent_queries", lambda: collect_running_queries(con, series, window_end)),
     ]
+    if SNAPSHOT_METRICS:
+        collectors.append(
+            ("database_snapshots", lambda: collect_snapshots(con, series, window_start, window_end)))
+    collectors.append(("recent_queries", lambda: collect_running_queries(con, series, window_end)))
     status: dict[str, bool] = {}
     for name, run in collectors:
         t0 = time.monotonic()
@@ -506,6 +519,176 @@ def collect_running_queries(con, series: Series, ts: dt.datetime) -> None:
     ).fetchall(), label="recent_queries by type"):
         if n > 0:
             series.add("queries.running_by_type", GAUGE, ts, n, {"query_type": qtype, "instance_type": itype})
+
+
+def collect_compute_usage(con, series: Series, ts: dt.datetime) -> None:
+    """Duckling uptime per size from compute_usage (hourly rows, published 1-2 h late)."""
+    # compute_usage has one row per user, Duckling and complete hour, and the
+    # newest hour lands one to two hours after it ends (measured): too old for
+    # Datadog to accept at its own timestamp. Each run therefore reports the
+    # latest hour the view has, stamped with the run time, so these gauges read
+    # as "per hour, as of the latest report" and step once an hour.
+    # `compute.report_lag_sec` says how old that hour is.
+    (latest,) = con.execute(
+        "SELECT max(start_time) FROM md_information_schema.compute_usage WHERE start_time >= ? - INTERVAL 1 DAY",
+        [ts],
+    ).fetchone()
+    if latest is None:
+        return  # no Duckling ran in the last day
+    latest = as_utc(latest)
+    series.add("compute.report_lag_sec", GAUGE, ts, (ts - latest).total_seconds() - 3600, unit="second")
+
+    # Billable Duckling-hours = uptime x size multiplier for Standard, Jumbo,
+    # Mega and Giga. Pulse is billed per query, not per uptime hour, so it gets
+    # uptime only.
+    hours_sql = """
+        sum(uptime_seconds) / 3600 AS uptime_hours,
+        sum(uptime_seconds * duckling_size_multiplier) FILTER (WHERE duckling_size <> 'Pulse') / 3600 AS duckling_hours"""
+    for size, read_scaling, uptime_h, duckling_h, ducklings, users, queries in con.execute(
+        f"""
+        SELECT coalesce(duckling_size, 'unknown'), coalesce(is_read_scaling::VARCHAR, 'unknown'),
+               {hours_sql}, count(DISTINCT duckling_id), count(DISTINCT user_name), sum(queries)
+        FROM md_information_schema.compute_usage WHERE start_time = ? GROUP BY ALL
+        """,
+        [latest],
+    ).fetchall():
+        tags = {"duckling_size": size, "read_scaling": read_scaling}
+        series.add("compute.uptime_hours", GAUGE, ts, uptime_h, tags, unit="hour")
+        series.add("compute.duckling_hours", GAUGE, ts, duckling_h, tags, unit="hour")
+        series.add("compute.ducklings", GAUGE, ts, ducklings, tags)
+        series.add("compute.users", GAUGE, ts, users, tags)
+        series.add("compute.queries", GAUGE, ts, queries, tags)
+
+    # Trailing 24 reported hours, per size and for the busiest users.
+    since = latest - dt.timedelta(hours=23)
+    for size, uptime_h, duckling_h in con.execute(
+        f"""
+        SELECT coalesce(duckling_size, 'unknown'), {hours_sql}
+        FROM md_information_schema.compute_usage WHERE start_time >= ? GROUP BY ALL
+        """,
+        [since],
+    ).fetchall():
+        series.add("compute.uptime_hours_24h", GAUGE, ts, uptime_h, {"duckling_size": size}, unit="hour")
+        series.add("compute.duckling_hours_24h", GAUGE, ts, duckling_h, {"duckling_size": size}, unit="hour")
+    if TOP_USERS > 0:
+        for user, size, uptime_h, duckling_h in con.execute(
+            f"""
+            WITH top AS (
+                SELECT user_name FROM md_information_schema.compute_usage WHERE start_time >= ?
+                GROUP BY 1 ORDER BY sum(uptime_seconds * duckling_size_multiplier) DESC LIMIT ?
+            )
+            SELECT user_name, coalesce(duckling_size, 'unknown'), {hours_sql}
+            FROM md_information_schema.compute_usage
+            WHERE start_time >= ? AND user_name IN (SELECT user_name FROM top) GROUP BY ALL
+            """,
+            [since, TOP_USERS, since],
+        ).fetchall():
+            tags = {"user_name": user, "duckling_size": size}
+            series.add("compute.by_user.uptime_hours_24h", GAUGE, ts, uptime_h, tags, unit="hour")
+            series.add("compute.by_user.duckling_hours_24h", GAUGE, ts, duckling_h, tags, unit="hour")
+
+
+def collect_agent_usage(con, series: Series, start: dt.datetime, end: dt.datetime) -> None:
+    """MotherDuck agent runs and AI units from agent_usage (one row per agent run)."""
+    # Runs are bucketed by end_time like queries. AI units are fractional, which
+    # Datadog count metrics accept.
+    for minute, surface, runs, units, max_sec in con.execute(
+        """
+        SELECT date_trunc('minute', end_time), coalesce(surface, 'unknown'), count(*), sum(ai_units),
+               max(epoch(end_time - start_time))
+        FROM md_information_schema.agent_usage
+        WHERE end_time >= ? AND end_time < ? GROUP BY ALL
+        """,
+        [start, end],
+    ).fetchall():
+        ts, tags = as_utc(minute), {"surface": surface}
+        series.add("agent.runs", COUNT, ts, runs, tags)
+        series.add("agent.ai_units", COUNT, ts, units, tags)
+        series.add("agent.run_duration.max_sec", GAUGE, ts, max_sec, tags, unit="second")
+    if TOP_USERS > 0:
+        for minute, user, runs, units in con.execute(
+            """
+            WITH top AS (
+                SELECT user_name FROM md_information_schema.agent_usage
+                WHERE end_time >= ? AND end_time < ? GROUP BY 1 ORDER BY sum(ai_units) DESC LIMIT ?
+            )
+            SELECT date_trunc('minute', end_time), user_name, count(*), sum(ai_units)
+            FROM md_information_schema.agent_usage
+            WHERE end_time >= ? AND end_time < ? AND user_name IN (SELECT user_name FROM top)
+            GROUP BY ALL
+            """,
+            [start, end, TOP_USERS, start, end],
+        ).fetchall():
+            ts, tags = as_utc(minute), {"user_name": user}
+            series.add("agent.by_user.runs", COUNT, ts, runs, tags)
+            series.add("agent.by_user.ai_units", COUNT, ts, units, tags)
+
+    # Trailing totals. These also cover any run whose row lands after the window
+    # has moved on, so budget alerts use them rather than the per-minute counts.
+    units_24h, runs_24h, sessions_24h, users_24h, units_7d, users_7d, users_30d = con.execute(
+        """
+        SELECT sum(ai_units) FILTER (WHERE end_time >= ? - INTERVAL 24 HOUR),
+               count(*) FILTER (WHERE end_time >= ? - INTERVAL 24 HOUR),
+               count(DISTINCT session_id) FILTER (WHERE end_time >= ? - INTERVAL 24 HOUR),
+               count(DISTINCT user_name) FILTER (WHERE end_time >= ? - INTERVAL 24 HOUR),
+               sum(ai_units) FILTER (WHERE end_time >= ? - INTERVAL 7 DAY),
+               count(DISTINCT user_name) FILTER (WHERE end_time >= ? - INTERVAL 7 DAY),
+               count(DISTINCT user_name)
+        FROM md_information_schema.agent_usage
+        WHERE end_time >= ? - INTERVAL 30 DAY AND end_time < ?
+        """,
+        [end] * 8,
+    ).fetchone()
+    series.add("agent.ai_units_24h", GAUGE, end, units_24h or 0)
+    series.add("agent.ai_units_7d", GAUGE, end, units_7d or 0)
+    series.add("agent.runs_24h", GAUGE, end, runs_24h)
+    series.add("agent.sessions_24h", GAUGE, end, sessions_24h)
+    series.add("agent.users_24h", GAUGE, end, users_24h)
+    series.add("agent.users_7d", GAUGE, end, users_7d)
+    series.add("agent.users_30d", GAUGE, end, users_30d)
+
+
+def collect_snapshots(con, series: Series, start: dt.datetime, end: dt.datetime) -> None:
+    """Write activity from database_snapshots: one row per snapshot a write produced."""
+    # created_ts is a naive UTC TIMESTAMP. The view is scanned in full whatever
+    # the predicate, so the window rows and the named snapshots come back from
+    # one read and are aggregated here.
+    rows = con.execute(
+        """
+        SELECT database_name, date_trunc('minute', created_ts), bytes_written, bytes_deleted,
+               snapshot_name IS NOT NULL AND snapshot_name <> ''
+        FROM md_information_schema.database_snapshots
+        WHERE (created_ts >= ? AND created_ts < ?) OR (snapshot_name IS NOT NULL AND snapshot_name <> '')
+        """,
+        [start.replace(tzinfo=None), end.replace(tzinfo=None)],
+    ).fetchall()
+    naive_start, naive_end = start.replace(tzinfo=None), end.replace(tzinfo=None)
+    per_minute: dict = defaultdict(lambda: [0, 0, 0])
+    per_db: dict = defaultdict(lambda: defaultdict(lambda: [0, 0, 0]))
+    named = 0
+    for database, minute, written, deleted, is_named in rows:
+        named += bool(is_named)
+        if minute is None or not (naive_start <= minute < naive_end):
+            continue
+        for bucket in (per_minute[minute], per_db[database][minute]):
+            bucket[0] += 1
+            bucket[1] += written or 0
+            bucket[2] += deleted or 0
+    for minute, (n, written, deleted) in per_minute.items():
+        ts = as_utc(minute)
+        series.add("snapshots.count", COUNT, ts, n)
+        series.add("snapshots.bytes_written", COUNT, ts, written, unit="byte")
+        series.add("snapshots.bytes_deleted", COUNT, ts, deleted, unit="byte")
+    series.add("snapshots.databases_written", GAUGE, end, len(per_db))
+    series.add("snapshots.named", GAUGE, end, named)
+    # Per-database series only for the databases that wrote the most bytes.
+    busiest = sorted(per_db, key=lambda d: sum(b[1] for b in per_db[d].values()), reverse=True)
+    for database in busiest[:max(STORAGE_TOP_DATABASES, 0)]:
+        for minute, (n, written, deleted) in per_db[database].items():
+            ts, tags = as_utc(minute), {"database_name": database}
+            series.add("snapshots.by_database.count", COUNT, ts, n, tags)
+            series.add("snapshots.by_database.bytes_written", COUNT, ts, written, tags, unit="byte")
+            series.add("snapshots.by_database.bytes_deleted", COUNT, ts, deleted, tags, unit="byte")
 
 
 def collect_storage(con, series: Series, ts: dt.datetime) -> None:
