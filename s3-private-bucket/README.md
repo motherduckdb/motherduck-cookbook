@@ -1,0 +1,222 @@
+---
+title: Connect a Private S3 Bucket to MotherDuck
+id: s3-private-bucket
+description: >-
+  Create a read-only AWS IAM user for one bucket, store its access key as a
+  MotherDuck secret, and query Parquet, CSV or JSON files where they sit. Use
+  when a user's data is in a private S3 bucket and they need to connect it for
+  the first time.
+type: example
+category: ingestion
+features: []
+tags: [s3, ingest]
+prompt: >-
+  My data is in a private S3 bucket and I want to query it from MotherDuck with
+  read-only access to just that bucket. Help me adapt the "Connect a Private S3
+  Bucket to MotherDuck" recipe to my own bucket and use case, using it as a
+  guide: https://motherduck.com/docs/cookbook/s3-private-bucket
+published_date: 2026-12-18
+---
+
+# Connect a Private S3 Bucket to MotherDuck
+
+This recipe connects one private S3 bucket to MotherDuck so you, and an agent,
+can query its files in place. You create a read-only AWS IAM user scoped to that
+bucket, save its access key as a MotherDuck secret, and run a test query. From
+there you can query the files directly, load them into tables, or keep them in
+sync with a scheduled Flight.
+
+If the bucket is public, skip all of this and query the `s3://` path directly.
+
+## How it works
+
+1. An IAM policy grants read-only access to one bucket.
+2. An IAM user holds that policy and has one access key, used only by MotherDuck.
+3. A MotherDuck secret stores the key. Queries that read `s3://` paths run on
+   MotherDuck's servers and pick up the secret automatically.
+
+## Questions to answer
+
+- **Bucket and path**, for example `s3://YOUR-BUCKET/events/`. If the bucket
+  doesn't exist yet, create it first in the S3 console.
+- **Region** of the bucket.
+- **File format**: Parquet, CSV or JSON (usually clear from the file extension).
+- **Encryption**: does the bucket use SSE-KMS? If so, the policy needs one extra
+  permission (see step 1).
+- **One-time or ongoing?** Ongoing loads use a scheduled Flight.
+- **Who has AWS access?** Creating an IAM user and policy needs IAM permissions.
+  If you don't have them, send the note under "Don't have AWS access?" to
+  whoever manages your AWS account.
+
+## Caveats
+
+- **Don't use `AmazonS3FullAccess`.** It grants read, write and delete on every
+  bucket in the account. The policy below is scoped to one bucket and is
+  read-only.
+- **AWS shows the secret access key only once.** Copy it straight into MotherDuck
+  or a password manager. If you lose it, create a new access key.
+- **Secrets can't be edited in place.** To fix a typo, run
+  `CREATE OR REPLACE SECRET` with the same name.
+- **An empty bucket or path can return raw `ListBucketResult` XML** instead of
+  rows. That means the credentials work; there are just no matching files yet.
+- **Static access keys are long-lived.** Keep the user scoped to one bucket,
+  read-only, and rotate the key periodically.
+- **Prefer not to create an IAM user?** You can use temporary credentials from
+  your own AWS session with the `credential_chain` provider (see the
+  [Amazon S3 docs](https://motherduck.com/docs/integrations/cloud-storage/amazon-s3/)).
+  They expire with your session, so they suit one-off loads, not scheduled
+  Flights.
+
+## What you'll adjust
+
+| Value | Purpose | Example |
+| --- | --- | --- |
+| `YOUR-BUCKET` | Bucket MotherDuck can read | `acme-analytics` |
+| Path prefix | Folder that holds the files | `events/` |
+| Region | Bucket's AWS region | `us-east-1` |
+| Policy name | Read-only policy for the bucket | `motherduck-s3-read-YOUR-BUCKET` |
+| IAM user name | User that holds the key | `motherduck-s3-reader` |
+| Secret name | MotherDuck secret holding the key | `my_s3` |
+| KMS key ARN | Only if the bucket uses SSE-KMS | `arn:aws:kms:us-east-1:111122223333:key/...` |
+
+## Run it
+
+### 1. Create a read-only policy
+
+In the AWS console, open **IAM → Policies → Create policy → JSON**. Paste the
+policy below, replace `YOUR-BUCKET`, and name it
+`motherduck-s3-read-YOUR-BUCKET`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::YOUR-BUCKET"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::YOUR-BUCKET/*"
+    }
+  ]
+}
+```
+
+What each permission does:
+
+- `s3:ListBucket` lists files, so globs like `*.parquet` work.
+- `s3:GetBucketLocation` finds the bucket's region.
+- `s3:GetObject` reads file contents.
+
+If the bucket uses SSE-KMS encryption, add one more statement. S3 decrypts the
+files on read, so this is the only extra permission needed:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": ["kms:Decrypt"],
+  "Resource": "arn:aws:kms:REGION:ACCOUNT_ID:key/KEY_ID"
+}
+```
+
+<!-- TODO: screenshot of the policy JSON editor -->
+
+### 2. Create a user for MotherDuck
+
+Open **IAM → Users → Create user**, name it `motherduck-s3-reader`, and leave
+console access off. Choose **Attach policies directly** and select the policy
+from step 1.
+
+<!-- TODO: screenshot of attaching the policy to the user -->
+
+### 3. Create an access key
+
+Open the user, then **Security credentials → Create access key → Application
+running outside AWS**. Copy the access key ID and secret access key.
+
+<!-- TODO: screenshot of the access key screen, secret blurred -->
+
+### 4. Add the secret in MotherDuck
+
+In the MotherDuck UI, open **Settings → Secrets** and add an Amazon S3 secret
+with the access key ID, secret access key and region.
+
+<!-- TODO: confirm field names and whether the form has a test button; screenshot -->
+
+Or with SQL:
+
+```sql
+CREATE SECRET my_s3 IN MOTHERDUCK (
+    TYPE s3,
+    KEY_ID 'YOUR_ACCESS_KEY_ID',
+    SECRET 'YOUR_SECRET_ACCESS_KEY',
+    REGION 'us-east-1',
+    SCOPE 's3://YOUR-BUCKET'
+);
+```
+
+`SCOPE` is optional. It limits the secret to paths under that prefix, and when
+you have several S3 secrets, MotherDuck uses the one whose scope matches the
+path you query.
+
+### 5. Test it
+
+```sql
+SELECT * FROM read_parquet('s3://YOUR-BUCKET/events/*.parquet') LIMIT 10;
+```
+
+Use `read_csv` or `read_json` for other formats. Rows back means you're
+connected.
+
+### 6. Use the data
+
+- **Load a table** for faster, repeatable queries:
+
+  ```sql
+  CREATE TABLE events AS
+  SELECT * FROM read_parquet('s3://YOUR-BUCKET/events/*.parquet');
+  ```
+
+- **Build a first Dive** on the table: ask the agent for a few questions worth
+  answering from the data, then pick one.
+- **Keep it fresh**: if new files keep arriving, schedule a Flight that loads
+  only new data. Start from the
+  [scheduled S3 ingest template](../flight-plans/flight-scheduled-s3-ingest).
+
+### Don't have AWS access?
+
+Send this to whoever manages your AWS account:
+
+> Hi! I'm connecting our S3 bucket `YOUR-BUCKET` to MotherDuck for analytics.
+> Could you create an IAM user named `motherduck-s3-reader` with read-only
+> access to just that bucket and share an access key with me through our
+> password manager? Here's the policy: [paste the JSON from step 1]. AWS steps:
+> https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html
+
+### Use your own agent
+
+Paste this into Claude Code, Cursor or another agent connected to the
+MotherDuck MCP server:
+
+> Help me connect my private S3 bucket to MotherDuck using
+> https://motherduck.com/docs/cookbook/s3-private-bucket. My bucket is
+> YOUR-BUCKET in REGION. Walk me through creating the read-only IAM user, then
+> load the data and build a first Dive. Don't ask me to paste keys into chat.
+
+## Security
+
+- Read-only, one bucket: the policy can't write, delete, or see other buckets.
+- Never paste access keys into a chat, Slack, a doc or a notebook cell that
+  others can see. Use the secret form or your password manager.
+- To revoke access, deactivate or delete the access key in IAM. The MotherDuck
+  secret stops working immediately.
+
+## Learn more
+
+- [Amazon S3 in the MotherDuck docs](https://motherduck.com/docs/integrations/cloud-storage/amazon-s3/)
+- [Scheduled S3 ingest Flight template](../flight-plans/flight-scheduled-s3-ingest)
+- Agents can call `ask_docs_question` for secret and S3 details, and
+  `get_flight_guide` before scheduling a load.

@@ -53,6 +53,7 @@ curl -fsSL https://get.motherduck.com | bash -s dbt-ingestion-s3
 
 ### Ingestion and replication
 
+- [s3-private-bucket](s3-private-bucket) - Connect a private S3 bucket with a read-only IAM user and a MotherDuck secret.
 - [python-ingestion](python-ingestion) - Ingest API data into MotherDuck with the Python client.
 - [dlt-db-replication](dlt-db-replication) - Replicate PostgreSQL tables to MotherDuck with dlt.
 
