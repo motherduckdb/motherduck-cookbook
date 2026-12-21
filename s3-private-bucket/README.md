@@ -83,7 +83,7 @@ If the bucket is public, skip all of this and query the `s3://` path directly.
 
 ### 1. Create a read-only policy
 
-In the AWS console, open **IAM → Policies → Create policy → JSON**. Paste the
+In the AWS console, open **IAM → Policies → Create policy → JSON** ([AWS guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_create-console.html)). Paste the
 policy below, replace `YOUR-BUCKET`, and name it
 `motherduck-s3-read-YOUR-BUCKET`.
 
@@ -122,29 +122,31 @@ files on read, so this is the only extra permission needed:
 }
 ```
 
-<!-- TODO: screenshot of the policy JSON editor -->
 
 ### 2. Create a user for MotherDuck
 
-Open **IAM → Users → Create user**, name it `motherduck-s3-reader`, and leave
+Open **IAM → Users → Create user** ([AWS guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_create.html)), name it `motherduck-s3-reader`, and leave
 console access off. Choose **Attach policies directly** and select the policy
 from step 1.
 
-<!-- TODO: screenshot of attaching the policy to the user -->
 
 ### 3. Create an access key
 
 Open the user, then **Security credentials → Create access key → Application
-running outside AWS**. Copy the access key ID and secret access key.
+running outside AWS** ([AWS guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-key-self-managed.html#Using_CreateAccessKey)). Copy the access key ID and secret access key.
 
-<!-- TODO: screenshot of the access key screen, secret blurred -->
 
 ### 4. Add the secret in MotherDuck
 
-In the MotherDuck UI, open **Settings → Secrets** and add an Amazon S3 secret
-with the access key ID, secret access key and region.
+In the MotherDuck UI, open **Settings → Secrets → Add secret**, choose
+**Amazon S3**, and enter the access key ID, secret access key and region. Click
+**Test S3 credentials** before **Add secret** to confirm the key can reach AWS.
 
-<!-- TODO: confirm field names and whether the form has a test button; screenshot -->
+![The Add secret form for an Amazon S3 secret, with the Test S3 credentials button](assets/motherduck-add-secret.png)
+
+Tip: data loads fastest from a bucket in the same region as your MotherDuck
+organization (shown at the top of the form). A bucket in another region still
+works, but reads are slower and AWS may charge for cross-region transfer.
 
 Or with SQL:
 
