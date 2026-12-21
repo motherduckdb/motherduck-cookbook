@@ -37,19 +37,29 @@ If the bucket is public, skip all of this and query the `s3://` path directly.
 
 ## Questions to answer
 
-- **Bucket and path**, for example `s3://YOUR-BUCKET/events/`. If the bucket
-  doesn't exist yet, create it first in the S3 console.
-- **Region** of the bucket.
-- **File format**: Parquet, CSV or JSON (usually clear from the file extension).
-- **Encryption**: does the bucket use SSE-KMS? If so, the policy needs one extra
-  permission (see step 1).
-- **One-time or ongoing?** Ongoing loads use a scheduled Flight.
-- **Who has AWS access?** Creating an IAM user and policy needs IAM permissions.
-  If you don't have them, send the note under "Don't have AWS access?" to
-  whoever manages your AWS account.
+Ask these one at a time, not all at once, and skip any the user has already
+answered.
+
+1. **Do you already have an access key for this bucket?** If yes, go straight to
+   step 4 and add the secret, then come back for the path. If no, continue.
+2. **Bucket and path**, for example `s3://YOUR-BUCKET/events/`. The file
+   format and region are often clear from the path and file extensions; only ask
+   if they aren't. If the bucket doesn't exist yet, create it first in the S3
+   console.
+3. **Can you create IAM users and policies?** If not, send the note under
+   "Don't have AWS access?" to whoever manages your AWS account.
+4. **Encryption**: does the bucket use SSE-KMS? If so, the policy needs one extra
+   permission (see step 1).
+
+Ask **one-time or ongoing?** only after the test query works. Ongoing loads use
+a scheduled Flight.
 
 ## Caveats
 
+- **For agents in MotherDuck agent chat:** when the user has an access key, call
+  `create_secret` with `secretType: "Amazon S3"` to show the secure form in the
+  chat. Don't send them to Settings, and never ask them to paste keys into the
+  conversation.
 - **Don't use `AmazonS3FullAccess`.** It grants read, write and delete on every
   bucket in the account. The policy below is scoped to one bucket and is
   read-only.
@@ -138,9 +148,13 @@ running outside AWS** ([AWS guide](https://docs.aws.amazon.com/IAM/latest/UserGu
 
 ### 4. Add the secret in MotherDuck
 
-In the MotherDuck UI, open **Settings → Secrets → Add secret**, choose
-**Amazon S3**, and enter the access key ID, secret access key and region. Click
-**Test S3 credentials** before **Add secret** to confirm the key can reach AWS.
+In MotherDuck agent chat, the agent shows a secure **Create Amazon S3 secret**
+form right in the conversation as soon as you have a key. Enter the access key
+ID, secret access key and region there, click **Test S3 credentials**, then
+create the secret. The keys go straight into the secret and never into the chat.
+
+Outside agent chat, open **Settings → Secrets → Add secret**, choose
+**Amazon S3**, and fill in the same form.
 
 ![The Add secret form for an Amazon S3 secret, with the Test S3 credentials button](assets/motherduck-add-secret.png)
 
