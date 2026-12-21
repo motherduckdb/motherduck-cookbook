@@ -15,7 +15,7 @@ prompt: >-
   read-only access to just that bucket. Help me adapt the "Connect a Private S3
   Bucket to MotherDuck" recipe to my own bucket and use case, using it as a
   guide: https://motherduck.com/docs/cookbook/s3-private-bucket
-published_date: 2026-12-18
+published_date: 2026-12-21
 ---
 
 # Connect a Private S3 Bucket to MotherDuck
