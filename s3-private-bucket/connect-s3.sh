@@ -5,9 +5,9 @@
 #
 # The script asks for everything it needs and shows what it will create before it
 # creates anything. It makes an IAM user with a read-only policy for one bucket and
-# one access key. If the motherduck CLI is signed in, it stores the key as a
-# MotherDuck secret. If not (for example in AWS CloudShell), it shows the key once
-# so you can enter it in MotherDuck.
+# one access key. Then it stores the key as a MotherDuck secret with the motherduck
+# CLI, which it can install and sign in to for you. If you would rather not sign in,
+# it shows the key once so you can enter it in MotherDuck.
 set -euo pipefail
 
 die() {
@@ -78,8 +78,41 @@ POLICY="{\"Version\": \"2012-10-17\", \"Statement\": [
 
 USE_CLI=false
 UPDATE_SECRET=false
-if command -v motherduck >/dev/null && motherduck query "SELECT 1" >/dev/null 2>&1; then
+SIGNED_IN_HERE=false
+export PATH="$HOME/.motherduck/bin:$PATH" # where the installer puts the CLI
+cli_signed_in() { command -v motherduck >/dev/null && motherduck query "SELECT 1" >/dev/null 2>&1; }
+sign_in() {
+  if ! command -v motherduck >/dev/null; then
+    curl -fsSL https://install.motherduck.com | SKIP_DUCKDB_CLI=1 sh >&2 || return 1
+  fi
+  say ""
+  # Prints a link and a code to approve in any browser, then waits.
+  motherduck login >&2 && cli_signed_in
+}
+if cli_signed_in; then
   USE_CLI=true
+else
+  say ""
+  say "If you sign in to MotherDuck here, this script saves the key for you. If not, it shows you the key to enter yourself."
+  command -v motherduck >/dev/null || say "Signing in first installs the MotherDuck CLI in ~/.motherduck (about 200 MB, so it can take a minute)."
+  ask SIGN_IN "Sign in to MotherDuck? (Y/n)"
+  if [[ -z "$SIGN_IN" || "$SIGN_IN" == [yY] || "$SIGN_IN" == [yY][eE][sS] ]]; then
+    if sign_in; then
+      USE_CLI=true
+      SIGNED_IN_HERE=true
+    else
+      say "Could not sign in to MotherDuck, so this script will show you the key instead."
+    fi
+  fi
+fi
+sign_out_note() {
+  ! $SIGNED_IN_HERE || say "You are still signed in to MotherDuck here. To sign out: ~/.motherduck/bin/motherduck logout"
+}
+
+if $USE_CLI; then
+  STATUS=$(motherduck status -o csv 2>/dev/null | tr -d '\r') || STATUS=""
+  MD_USER=$(sed -n 's/^User,//p' <<<"$STATUS")
+  MD_ORG=$(sed -n 's/^Organization name,//p' <<<"$STATUS")
   # If this bucket already has a secret, update the one MotherDuck uses. With a second
   # secret for the same scope, MotherDuck could keep using the old one.
   EXISTING=$(motherduck query -o csv "SELECT name, len(scope) FROM duckdb_secrets()
@@ -117,10 +150,12 @@ say "  IAM user $USER_NAME, with a new access key and this policy:"
 say "$POLICY"
 if $UPDATE_SECRET; then
   say "  MotherDuck secret $SECRET_NAME, which already exists: its key will be REPLACED and cannot be recovered"
+  say "  (MotherDuck user ${MD_USER:-unknown}, organization ${MD_ORG:-unknown})"
 elif $USE_CLI; then
-  say "  MotherDuck secret $SECRET_NAME, in the account the motherduck CLI is signed in to"
+  say "  MotherDuck secret $SECRET_NAME"
+  say "  (MotherDuck user ${MD_USER:-unknown}, organization ${MD_ORG:-unknown})"
 else
-  say "  No MotherDuck secret: the motherduck CLI is not signed in here, so you will enter the key in MotherDuck"
+  say "  No MotherDuck secret: you will enter the key in MotherDuck yourself"
 fi
 say ""
 ask CONFIRM "Continue? (y/N)"
@@ -149,7 +184,8 @@ CREDENTIALS=$(aws iam create-access-key --user-name "$USER_NAME" \
 read -r KEY_ID SECRET_KEY <<<"$CREDENTIALS"
 
 if ! $USE_CLI; then
-  printf '\nEnter these in the MotherDuck secret form. Do not paste them into a chat message.\n\n' >&3
+  printf '\nSign in at https://app.motherduck.com, open Settings > Secrets > Add secret and choose Amazon S3.\n' >&3
+  printf 'Enter these in the form. Do not paste them into a chat message.\n\n' >&3
   printf '  Access key ID:      %s\n  Secret access key:  %s\n  Region:             %s\n  Scope:              s3://%s/\n\n' \
     "$KEY_ID" "$SECRET_KEY" "$REGION" "$BUCKET" >&3
   KEY_DELIVERED=true
@@ -173,9 +209,11 @@ for _ in 1 2 3 4 5 6 7 8; do
   if ERROR=$(motherduck query "FROM md_list_files('s3://$BUCKET/', \"limit\" := 5)" 2>&1 >&4); then
     say "Connected. MotherDuck can read s3://$BUCKET/ with the secret $SECRET_NAME."
     old_key_note
+    sign_out_note
     exit 0
   fi
   sleep "${RETRY_SECONDS:-5}"
 done
 say "$ERROR"
+sign_out_note
 die "the secret $SECRET_NAME exists, but MotherDuck cannot list s3://$BUCKET/ yet. Check the bucket policy, then try your query again."

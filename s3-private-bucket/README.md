@@ -111,14 +111,16 @@ bash connect-s3.sh
 ```
 
 The script asks for the bucket, finds its region and KMS key, shows exactly what
-it will create or update, and waits for your yes. Then:
+it will create or update, and waits for your yes. It also offers to sign you in to
+MotherDuck: it installs the `motherduck` CLI if needed (about 200 MB) and prints a
+link and a code to approve in your browser. Then:
 
-- **If the `motherduck` CLI is installed and signed in** (`motherduck login`), it
-  saves the key as a MotherDuck secret and tests the connection. You never handle
-  the key. If you already have a secret for exactly this bucket, it replaces that
-  secret's key instead of adding a second secret. Continue at step 5.
-- **Otherwise**, as in CloudShell, it shows the access key, region and scope once.
-  Enter them in the secret form in step 4.
+- **If you sign in**, or the `motherduck` CLI is already signed in, it saves the
+  key as a MotherDuck secret and tests the connection. You never handle the key.
+  If you already have a secret for exactly this bucket, it replaces that secret's
+  key instead of adding a second secret. Continue at step 5.
+- **If you don't**, it shows the access key, region and scope once. Enter them in
+  the secret form in step 4.
 
 It creates an IAM user named `motherduck-s3-YOUR-BUCKET` with the policy from step
 1 as an inline policy. If that user already has an access key, the script adds a
