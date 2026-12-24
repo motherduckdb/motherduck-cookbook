@@ -24,7 +24,7 @@ say() { printf '%s\n' "$*" >&2; }
 ask() {
   local reply
   printf '%s%s: ' "$2" "${3:+ [$3]}" >&3
-  IFS= read -r reply <&3 || die "cancelled; nothing was created"
+  read -r reply <&3 || die "cancelled; nothing was created"
   printf -v "$1" '%s' "${reply:-${3:-}}"
 }
 
@@ -77,41 +77,58 @@ POLICY="{\"Version\": \"2012-10-17\", \"Statement\": [
 ]}"
 
 USE_CLI=false
+UPDATE_SECRET=false
 if command -v motherduck >/dev/null && motherduck query "SELECT 1" >/dev/null 2>&1; then
   USE_CLI=true
-  # With two secrets for the same scope, MotherDuck may use the old one, not ours.
-  EXISTING=$(motherduck query -o csv \
-    "SELECT name FROM duckdb_secrets() WHERE type = 's3' AND list_contains(scope, 's3://$BUCKET/')" 2>/dev/null) ||
+  # If this bucket already has a secret, update the one MotherDuck uses. With a second
+  # secret for the same scope, MotherDuck could keep using the old one.
+  EXISTING=$(motherduck query -o csv "SELECT name, len(scope) FROM duckdb_secrets()
+    WHERE type = 's3' AND storage = 'motherduck' AND list_contains(scope, 's3://$BUCKET/')
+      AND name IN (SELECT name FROM which_secret('s3://$BUCKET/', 's3'))" 2>/dev/null) ||
     die "could not list your MotherDuck secrets; nothing was created"
   EXISTING=$(printf '%s\n' "$EXISTING" | tail -n +2 | tr -d '\r')
-  [[ -z "$EXISTING" ]] || die "you already have a MotherDuck secret for s3://$BUCKET/: ${EXISTING//$'\n'/, }
-MotherDuck could use it instead of a new one. If it still works, you do not need this script.
-If not, remove it with DROP SECRET and run this again. Nothing was created."
-  while true; do
+  if [[ "$EXISTING" =~ ^([a-zA-Z0-9_-]+),1$ ]]; then
+    UPDATE_SECRET=true
+    SECRET_NAME="${BASH_REMATCH[1]}"
+  elif [[ -n "$EXISTING" ]]; then
+    die "the MotherDuck secret ${EXISTING%,*} covers s3://$BUCKET/ and other paths, so replacing it could break them. Nothing was created."
+  fi
+  while ! $UPDATE_SECRET; do
     ask SECRET_NAME "Name for the MotherDuck secret" "s3_$(printf '%s' "$BUCKET" | tr -c 'a-z0-9' '_')"
     [[ "$SECRET_NAME" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] && break
     say "Use only letters, numbers and underscores."
   done
 fi
 
+# AWS allows two keys per user, so a new key can be added while the old one still works.
+OLD_KEY=$(aws iam list-access-keys --user-name "$USER_NAME" --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null) ||
+  OLD_KEY="" # the user does not exist yet
+[[ "$OLD_KEY" != *[[:space:]]* ]] ||
+  die "$USER_NAME already has two access keys, the most AWS allows. Delete one in IAM first. Nothing was created."
+old_key_note() {
+  [[ -n "$OLD_KEY" ]] || return 0
+  say "The older access key $OLD_KEY still works. If nothing else uses it, delete it:"
+  say "  aws iam delete-access-key --user-name $USER_NAME --access-key-id $OLD_KEY"
+}
+
 say ""
-say "This will create:"
-say "  IAM user $USER_NAME, with one access key and this policy:"
+say "This will create or update:"
+say "  IAM user $USER_NAME, with a new access key and this policy:"
 say "$POLICY"
-if $USE_CLI; then
+if $UPDATE_SECRET; then
+  say "  MotherDuck secret $SECRET_NAME, which already exists: its key will be REPLACED and cannot be recovered"
+elif $USE_CLI; then
   say "  MotherDuck secret $SECRET_NAME, in the account the motherduck CLI is signed in to"
 else
   say "  No MotherDuck secret: the motherduck CLI is not signed in here, so you will enter the key in MotherDuck"
 fi
 say ""
-ask CONFIRM "Create these? (y/N)"
+ask CONFIRM "Continue? (y/N)"
 [[ "$CONFIRM" == [yY] || "$CONFIRM" == [yY][eE][sS] ]] || die "cancelled; nothing was created"
 
 if ! aws iam get-user --user-name "$USER_NAME" >/dev/null 2>&1; then
   aws iam create-user --user-name "$USER_NAME" --tags Key=created-by,Value=motherduck-connect-s3 >/dev/null
 fi
-KEY_COUNT=$(aws iam list-access-keys --user-name "$USER_NAME" --query 'length(AccessKeyMetadata)' --output text)
-[[ "$KEY_COUNT" == 0 ]] || die "$USER_NAME already has an access key. To issue a new one, delete the old key in IAM first."
 aws iam put-user-policy --user-name "$USER_NAME" --policy-name motherduck-s3-read --policy-document "$POLICY"
 
 KEY_ID=""
@@ -137,21 +154,25 @@ if ! $USE_CLI; then
     "$KEY_ID" "$SECRET_KEY" "$REGION" "$BUCKET" >&3
   KEY_DELIVERED=true
   say "AWS will not show the secret access key again. A new key can take a few seconds to start working."
+  old_key_note
   exit 0
 fi
 
+CREATE="CREATE SECRET"
+if $UPDATE_SECRET; then CREATE="CREATE OR REPLACE SECRET"; fi
 # The SQL goes over stdin, so the key is never a command argument or in a file.
-printf "CREATE SECRET %s IN MOTHERDUCK (TYPE s3, KEY_ID '%s', SECRET '%s', REGION '%s', SCOPE 's3://%s/');" \
-  "$SECRET_NAME" "$KEY_ID" "$SECRET_KEY" "$REGION" "$BUCKET" |
-  motherduck query --file /dev/stdin >/dev/null || die "MotherDuck did not create the secret"
+printf "%s \"%s\" IN MOTHERDUCK (TYPE s3, KEY_ID '%s', SECRET '%s', REGION '%s', SCOPE 's3://%s/');" \
+  "$CREATE" "$SECRET_NAME" "$KEY_ID" "$SECRET_KEY" "$REGION" "$BUCKET" |
+  motherduck query --file /dev/stdin >/dev/null || die "MotherDuck did not save the secret"
 KEY_DELIVERED=true
 
-say "Secret created. Testing the connection; a new AWS key can take a few seconds to start working."
+say "Secret saved. Testing the connection; a new AWS key can take a few seconds to start working."
 exec 4>&1
 for _ in 1 2 3 4 5 6 7 8; do
   # Results go to stdout; ERROR keeps only what the command wrote to stderr.
   if ERROR=$(motherduck query "FROM md_list_files('s3://$BUCKET/', \"limit\" := 5)" 2>&1 >&4); then
     say "Connected. MotherDuck can read s3://$BUCKET/ with the secret $SECRET_NAME."
+    old_key_note
     exit 0
   fi
   sleep "${RETRY_SECONDS:-5}"
