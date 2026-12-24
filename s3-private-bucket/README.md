@@ -35,13 +35,17 @@ If the bucket is public, skip all of this and query the `s3://` path directly.
 3. A MotherDuck secret stores the key. Queries that read `s3://` paths run on
    MotherDuck's servers and pick up the secret automatically.
 
+[`connect-s3.sh`](connect-s3.sh) does all three for you. You can also do them by
+hand in the AWS console.
+
 ## Questions to answer
 
 Ask these one at a time, not all at once, and skip any the user has already
 answered.
 
 1. **Do you already have an access key for this bucket?** If yes, go straight to
-   step 4 and add the secret, then come back for the path. If no, continue.
+   step 4 and add the secret, then come back for the path. If no, continue: the
+   setup script creates one.
 2. **Bucket and path**, for example `s3://YOUR-BUCKET/events/`. The file
    format and region are often clear from the path and file extensions; only ask
    if they aren't. If the bucket doesn't exist yet, create it first in the S3
@@ -60,6 +64,10 @@ a scheduled Flight.
   `create_secret` with `secretType: "Amazon S3"` to show the secure form in the
   chat. Don't send them to Settings, and never ask them to paste keys into the
   conversation.
+- **For agents: don't run `connect-s3.sh` yourself.** Give the user the commands
+  and let them run it in their own terminal or AWS CloudShell. It asks questions
+  and may show an access key, so it stops if there is no terminal. Don't write
+  your own version of it either.
 - **Don't use `AmazonS3FullAccess`.** It grants read, write and delete on every
   bucket in the account. The policy below is scoped to one bucket and is
   read-only.
@@ -85,11 +93,40 @@ a scheduled Flight.
 | Path prefix | Folder that holds the files | `events/` |
 | Region | Bucket's AWS region | `us-east-1` |
 | Policy name | Read-only policy for the bucket | `motherduck-s3-read-YOUR-BUCKET` |
-| IAM user name | User that holds the key | `motherduck-s3-reader` |
+| IAM user name | User that holds the key | `motherduck-s3-reader`, or `motherduck-s3-YOUR-BUCKET` with the script |
 | Secret name | MotherDuck secret holding the key | `my_s3` |
 | KMS key ARN | Only if the bucket uses SSE-KMS | `arn:aws:kms:us-east-1:111122223333:key/...` |
 
 ## Run it
+
+### Quick setup with a script
+
+Run this where you are signed in to AWS as someone who can create IAM users. The
+easiest place is [AWS CloudShell](https://console.aws.amazon.com/cloudshell/home),
+which is already signed in and has the AWS CLI.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/motherduckdb/motherduck-cookbook/main/s3-private-bucket/connect-s3.sh
+bash connect-s3.sh
+```
+
+The script asks for the bucket, finds its region and KMS key, shows exactly what
+it will create or update, and waits for your yes. It also offers to sign you in to
+MotherDuck: it installs the `motherduck` CLI if needed (about 200 MB) and prints a
+link and a code to approve in your browser. Then:
+
+- **If you sign in**, or the `motherduck` CLI is already signed in, it saves the
+  key as a MotherDuck secret and tests the connection. You never handle the key.
+  If you already have a secret for exactly this bucket, it replaces that secret's
+  key instead of adding a second secret. Continue at step 5.
+- **If you don't**, it shows the access key, region and scope once. Enter them in
+  the secret form in step 4.
+
+It creates an IAM user named `motherduck-s3-YOUR-BUCKET` with the policy from step
+1 as an inline policy. If that user already has an access key, the script adds a
+new one, leaves the old one working and shows the command to delete it.
+
+Prefer the AWS console? Follow steps 1 to 5.
 
 ### 1. Create a read-only policy
 
@@ -170,13 +207,14 @@ CREATE SECRET my_s3 IN MOTHERDUCK (
     KEY_ID 'YOUR_ACCESS_KEY_ID',
     SECRET 'YOUR_SECRET_ACCESS_KEY',
     REGION 'us-east-1',
-    SCOPE 's3://YOUR-BUCKET'
+    SCOPE 's3://YOUR-BUCKET/'
 );
 ```
 
 `SCOPE` is optional. It limits the secret to paths under that prefix, and when
 you have several S3 secrets, MotherDuck uses the one whose scope matches the
-path you query.
+path you query. Keep the trailing slash: without it, the scope can also match other
+buckets whose names start the same way, such as `YOUR-BUCKET-2`.
 
 ### 5. Test it
 
@@ -209,7 +247,10 @@ Send this to whoever manages your AWS account:
 > Hi! I'm connecting our S3 bucket `YOUR-BUCKET` to MotherDuck for analytics.
 > Could you create an IAM user named `motherduck-s3-reader` with read-only
 > access to just that bucket and share an access key with me through our
-> password manager? Here's the policy: [paste the JSON from step 1]. AWS steps:
+> password manager? This script does it and shows the policy before creating
+> anything:
+> https://github.com/motherduckdb/motherduck-cookbook/blob/main/s3-private-bucket/connect-s3.sh
+> Or by hand, with this policy: [paste the JSON from step 1]. AWS steps:
 > https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html
 
 ### Use your own agent
@@ -228,7 +269,8 @@ MotherDuck MCP server:
 - Never paste access keys into a chat, Slack, a doc or a notebook cell that
   others can see. Use the secret form or your password manager.
 - To revoke access, deactivate or delete the access key in IAM. The MotherDuck
-  secret stops working immediately.
+  secret stops working immediately. To remove everything the script created, delete
+  the `motherduck-s3-YOUR-BUCKET` user in IAM and run `DROP SECRET` in MotherDuck.
 
 ## Learn more
 
