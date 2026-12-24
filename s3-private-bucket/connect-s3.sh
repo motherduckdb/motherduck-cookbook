@@ -79,6 +79,14 @@ POLICY="{\"Version\": \"2012-10-17\", \"Statement\": [
 USE_CLI=false
 if command -v motherduck >/dev/null && motherduck query "SELECT 1" >/dev/null 2>&1; then
   USE_CLI=true
+  # With two secrets for the same scope, MotherDuck may use the old one, not ours.
+  EXISTING=$(motherduck query -o csv \
+    "SELECT name FROM duckdb_secrets() WHERE type = 's3' AND list_contains(scope, 's3://$BUCKET/')" 2>/dev/null) ||
+    die "could not list your MotherDuck secrets; nothing was created"
+  EXISTING=$(printf '%s\n' "$EXISTING" | tail -n +2 | tr -d '\r')
+  [[ -z "$EXISTING" ]] || die "you already have a MotherDuck secret for s3://$BUCKET/: ${EXISTING//$'\n'/, }
+MotherDuck could use it instead of a new one. If it still works, you do not need this script.
+If not, remove it with DROP SECRET and run this again. Nothing was created."
   while true; do
     ask SECRET_NAME "Name for the MotherDuck secret" "s3_$(printf '%s' "$BUCKET" | tr -c 'a-z0-9' '_')"
     [[ "$SECRET_NAME" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] && break
@@ -139,11 +147,14 @@ printf "CREATE SECRET %s IN MOTHERDUCK (TYPE s3, KEY_ID '%s', SECRET '%s', REGIO
 KEY_DELIVERED=true
 
 say "Secret created. Testing the connection; a new AWS key can take a few seconds to start working."
+exec 4>&1
 for _ in 1 2 3 4 5 6 7 8; do
-  if motherduck query "FROM md_list_files('s3://$BUCKET/', \"limit\" := 5)" 2>/dev/null; then
+  # Results go to stdout; ERROR keeps only what the command wrote to stderr.
+  if ERROR=$(motherduck query "FROM md_list_files('s3://$BUCKET/', \"limit\" := 5)" 2>&1 >&4); then
     say "Connected. MotherDuck can read s3://$BUCKET/ with the secret $SECRET_NAME."
     exit 0
   fi
   sleep "${RETRY_SECONDS:-5}"
 done
+say "$ERROR"
 die "the secret $SECRET_NAME exists, but MotherDuck cannot list s3://$BUCKET/ yet. Check the bucket policy, then try your query again."
